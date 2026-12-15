@@ -2,19 +2,21 @@
 
 A reproducible ML project for routing English news articles to **World, Sports, Business or Sci/Tech**. It compares five approaches on [AG News](https://huggingface.co/datasets/fancyzhx/ag_news), then serves a calibrated ONNX classifier through FastAPI.
 
+![NewsBench showing the topic prediction and confidence for a sample technology headline](docs/classifier.png)
+
 **Measured result** — TF-IDF with logistic regression reached **0.92210 test macro-F1** against a target above 0.90. [Read the model card](reports/full/MODEL_CARD.md), [compare the scores](reports/full/results.csv) or [download the interactive report](reports/full/report.html). Open the HTML file locally to inspect each model's error patterns and calibration.
 
 ## Start here
 
 Run commands from the folder containing this README. Use Python 3.11–3.13 and uv. The first training run needs internet access for the dataset and BERT weights. There are no API keys to configure.
 
-### Run the trained model
+### Run the news classifier
 
-The repository includes the verified linear ONNX model and its fitted vocabulary. With Python and uv installed, start the API directly from a fresh clone.
+The repository includes the verified linear ONNX model, its fitted vocabulary and a responsive web interface. FastAPI serves the page, its fonts, the animated globe and the model from the same process. The interface requires no JavaScript build step.
+
+To get the source, clone the repository with `git clone https://github.com/sabishaikh01/NewsBench.git` or extract the project ZIP. Open the `NewsBench` folder and run
 
 ```bash
-git clone https://github.com/sabishaikh01/NewsBench.git
-cd NewsBench
 uv run --frozen --only-group serving python -m uvicorn src.inference.api:app --host 127.0.0.1 --port 8000
 ```
 
@@ -26,7 +28,18 @@ $py = '.\.venv\Scripts\python.exe'
 & $py -m src.cli serve
 ```
 
-Open [interactive API docs](http://127.0.0.1:8000/docs). Stop the server with Ctrl+C. From a second PowerShell terminal try
+Open [NewsBench](http://127.0.0.1:8000/). The first example runs automatically against the loaded model. Scores estimate the topic of an article and do not verify factual accuracy.
+
+- **Single** accepts an English headline or article up to 4,096 characters. Choose an example or replace the text and select **Classify article**. Ctrl+Enter or ⌘+Enter also runs a prediction.
+- **Batch** accepts up to 32 articles, one per line. Paste them or import a UTF-8 `.txt` file of up to 1 MiB. Select a result for its probabilities or export the batch as CSV.
+- **History** keeps up to 20 recent runs in the current tab's memory. Reloading clears the list. The theme preference is saved locally.
+- **Model online** shows the active model version and lets you recheck server health. The [model report](http://127.0.0.1:8000/report) describes the full benchmark, even if the server is running a smoke model.
+
+The interface respects reduced-motion settings. Hover over the globe or use the Tab key to reach its pause button. Asset credits and licenses are in [LICENSES.txt](src/inference/web/assets/LICENSES.txt).
+
+### Use the API
+
+Open the [interactive API docs](http://127.0.0.1:8000/docs) or try the following commands in a second PowerShell terminal. Stop the server with Ctrl+C.
 
 ```powershell
 Invoke-RestMethod http://127.0.0.1:8000/health

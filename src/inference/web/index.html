@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f6f8fb" />
+    <title>NewsBench — News classifier</title>
+    <meta
+      name="description"
+      content="Classify a news headline, an article or a batch of articles and compare model confidence across four topics."
+    />
+    <link rel="icon" type="image/svg+xml" href="/assets/mark.svg" />
+    <link rel="preload" href="/assets/inter.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/assets/newsreader-italic.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/assets/styles.css" />
+    <script src="/assets/theme.js"></script>
+    <script type="module" src="/assets/app.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#workspace">Skip to classifier</a>
+    <header class="mast">
+      <div class="wrap nav">
+        <a class="brand" href="#classify"
+          ><img src="/assets/mark.svg" width="32" height="32" alt="" />NewsBench</a
+        >
+        <nav aria-label="Main">
+          <a href="#classify" aria-current="page" id="nav-classify"
+            ><svg class="ic"><use href="/assets/icons.svg#scan" /></svg>Classifier</a
+          >
+          <a href="#history" id="nav-history"
+            ><svg class="ic"><use href="/assets/icons.svg#history" /></svg>History</a
+          >
+        </nav>
+        <div class="tools">
+          <div class="server">
+            <button id="status" aria-expanded="false" aria-controls="server-details">
+              <i class="pulse"></i><span id="status-label">Checking model</span
+              ><svg class="ic"><use href="/assets/icons.svg#chevron" /></svg>
+            </button>
+            <div id="server-details" class="popover" hidden>
+              <strong>Model status</strong>
+              <p id="health-message">Checking the prediction service…</p>
+              <code id="version"></code>
+              <button type="button" id="refresh">
+                <svg class="ic"><use href="/assets/icons.svg#retry" /></svg>Check again
+              </button>
+            </div>
+          </div>
+          <span class="divider"></span>
+          <a class="docs" href="/docs" target="_blank" rel="noopener"
+            >API docs <svg class="ic"><use href="/assets/icons.svg#external" /></svg
+          ></a>
+          <button
+            class="icon-btn"
+            id="theme"
+            aria-label="Switch to dark mode"
+            title="Switch to dark mode"
+          >
+            <svg class="ic"><use href="/assets/icons.svg#moon" /></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+    <main class="wrap" id="workspace">
+      <div class="hero">
+        <div class="headline">
+          <h1 id="hero-title">News <em>classifier</em></h1>
+          <p id="subtitle">Identify the topic of a headline or article in seconds.</p>
+        </div>
+        <div id="art">
+          <canvas id="globe" aria-hidden="true"></canvas>
+          <button
+            id="motion"
+            class="icon-btn"
+            title="Pause animation"
+            aria-label="Pause animation"
+            hidden
+          >
+            <svg class="ic"><use href="/assets/icons.svg#pause" /></svg>
+          </button>
+        </div>
+      </div>
+      <noscript>Enable JavaScript to use the classifier, or open the API documentation.</noscript>
+      <div id="classifier">
+        <div class="panels">
+          <section class="card input-card" aria-labelledby="input-title">
+            <div class="card-head">
+              <h2 id="input-title">
+                <svg class="ic"><use href="/assets/icons.svg#file" /></svg><span>Article input</span>
+              </h2>
+              <div class="switch" role="group" aria-label="Input mode">
+                <button id="single" aria-pressed="true">Single</button>
+                <button id="batch" aria-pressed="false">Batch</button>
+              </div>
+            </div>
+            <form id="article-form" novalidate>
+              <div class="editor">
+                <label for="text" class="sr-only" id="text-label">News headline or article</label>
+                <textarea
+                  id="text"
+                  spellcheck="true"
+                  placeholder="Paste a headline or article here…"
+                  aria-describedby="counter error"
+                ></textarea>
+                <div class="editor-tools">
+                  <button type="button" class="text-btn" id="clear">
+                    <svg class="ic"><use href="/assets/icons.svg#x" /></svg>Clear
+                  </button>
+                  <button type="button" class="text-btn" id="paste" hidden>
+                    <svg class="ic"><use href="/assets/icons.svg#clipboard" /></svg>Paste
+                  </button>
+                  <span id="counter">0 / 4,096</span>
+                </div>
+              </div>
+              <p id="error" role="alert" hidden></p>
+              <div class="examples" id="examples">
+                <p>Try an example</p>
+                <div class="chips" aria-label="Example articles"></div>
+              </div>
+              <div id="batch-options" hidden>
+                <p>One article per line, up to 32 articles.</p>
+                <button type="button" id="load-batch" class="chip">
+                  <svg class="ic"><use href="/assets/icons.svg#layers" /></svg>Load examples
+                </button>
+                <button type="button" id="import" class="chip">
+                  <svg class="ic"><use href="/assets/icons.svg#up" /></svg>Import .txt
+                </button>
+                <input hidden type="file" accept=".txt,text/plain" id="upload" />
+              </div>
+              <button id="submit" class="action" type="submit">
+                <svg class="ic"><use href="/assets/icons.svg#sparkles" /></svg>
+                <span id="action-label">Classify article</span><kbd id="hotkey">Ctrl ↵</kbd>
+              </button>
+            </form>
+          </section>
+          <section class="card result-card" aria-labelledby="result-title">
+            <div class="card-head">
+              <h2 id="result-title">
+                <svg class="ic"><use href="/assets/icons.svg#chart" /></svg>Prediction
+              </h2>
+              <button type="button" class="text-btn" id="copy" disabled>
+                <svg class="ic"><use href="/assets/icons.svg#copy" /></svg><span>Copy</span>
+              </button>
+            </div>
+            <div id="result" hidden>
+              <div class="feature">
+                <div class="topic">
+                  <span class="topic-icon" id="topic-icon"></span>
+                  <span class="eyebrow" id="topic-label">Predicted topic</span>
+                  <h3 id="topic"></h3>
+                </div>
+                <div class="gauge">
+                  <svg viewBox="0 0 120 120" aria-hidden="true">
+                    <circle cx="60" cy="60" r="54" class="track" />
+                    <circle
+                      cx="60"
+                      cy="60"
+                      r="54"
+                      class="progress"
+                      pathLength="100"
+                      stroke-dasharray="100"
+                      stroke-dashoffset="100"
+                    />
+                  </svg>
+                  <div><strong id="score"></strong><span>Confidence</span></div>
+                </div>
+              </div>
+              <div class="distribution">
+                <div class="distribution-head">
+                  <h3>Topic probabilities</h3>
+                  <button
+                    id="explain"
+                    aria-label="About topic probabilities"
+                    aria-expanded="false"
+                    aria-controls="tips"
+                  >
+                    <svg class="ic"><use href="/assets/icons.svg#info" /></svg>
+                  </button>
+                  <div class="popover" id="tips" hidden>
+                    These scores estimate which topic best fits the text. A high score doesn't confirm
+                    that a story is true.
+                  </div>
+                </div>
+                <ul id="probabilities"></ul>
+              </div>
+            </div>
+            <div id="waiting" class="blank">
+              <div class="empty-icon">
+                <svg class="ic"><use href="/assets/icons.svg#scan" /></svg>
+              </div>
+              <h3>Ready to classify</h3>
+              <p>Enter an article or choose an example to see its predicted topic and confidence.</p>
+            </div>
+          </section>
+        </div>
+        <section id="batch-results" class="card" aria-labelledby="batch-title" hidden>
+          <div class="card-head">
+            <h2 id="batch-title"></h2>
+            <button type="button" id="export" class="text-btn">
+              <svg class="ic"><use href="/assets/icons.svg#down" /></svg>Export CSV
+            </button>
+          </div>
+          <div id="articles"></div>
+        </section>
+      </div>
+      <section class="card" id="history" aria-label="Prediction history" hidden>
+        <div class="card-head">
+          <h2>Recent predictions</h2>
+          <button id="remove-all" class="text-btn">
+            <svg class="ic"><use href="/assets/icons.svg#trash" /></svg>Clear history
+          </button>
+        </div>
+        <div id="history-items"></div>
+        <div class="blank" id="no-history">
+          <div class="empty-icon">
+            <svg class="ic"><use href="/assets/icons.svg#history" /></svg>
+          </div>
+          <h3>No predictions yet</h3>
+          <p>Classify an article or a batch to revisit it here.</p>
+          <a href="#classify" class="chip"
+            >Open classifier <svg class="ic"><use href="/assets/icons.svg#arrow" /></svg
+          ></a>
+        </div>
+      </section>
+      <div id="announcement" role="status" class="sr-only"></div>
+    </main>
+    <footer class="wrap">
+      <span
+        ><svg class="ic"><use href="/assets/icons.svg#shield" /></svg>History clears when you reload this
+        page.</span
+      >
+      <div>
+        <a href="/report" target="_blank" rel="noopener"
+          >Model report <svg class="ic"><use href="/assets/icons.svg#external" /></svg
+        ></a>
+        <a href="https://github.com/sabishaikh01/NewsBench" target="_blank" rel="noopener"
+          >GitHub <svg class="ic"><use href="/assets/icons.svg#external" /></svg
+        ></a>
+        <a class="mobile-docs" href="/docs" target="_blank" rel="noopener"
+          >API docs <svg class="ic"><use href="/assets/icons.svg#external" /></svg
+        ></a>
+      </div>
+    </footer>
+    <div id="toast" role="status" hidden></div>
+    <dialog id="confirm">
+      <h2>Clear history?</h2>
+      <p>This removes all prediction history from this tab.</p>
+      <form method="dialog">
+        <button value="cancel" autofocus class="chip">Cancel</button
+        ><button value="clear" class="chip">Clear history</button>
+      </form>
+    </dialog>
+  </body>
+</html>

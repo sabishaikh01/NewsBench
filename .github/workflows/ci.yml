@@ -21,6 +21,9 @@ jobs:
           BUNDLE_DIR: ./runs/smoke/bundle
         run: |
           docker compose up --build --wait --wait-timeout 120
+          for path in / /assets/app.js /assets/globe.js /assets/land.json /report; do
+            curl --fail --silent --show-error "http://localhost:8000$path" --output /dev/null
+          done
           curl --fail --silent http://localhost:8000/health
           curl --fail --silent -H 'Content-Type: application/json' -d '{"text":"Shares rose"}' http://localhost:8000/predict
       - if: always()

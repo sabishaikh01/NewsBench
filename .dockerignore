@@ -6,6 +6,13 @@
 !src/data/text.py
 !src/inference/
 !src/inference/*.py
+!src/inference/web/
+!src/inference/web/**
+!reports/
+reports/*
+!reports/full/
+reports/full/*
+!reports/full/report.html
 !uv.lock
 !pyproject.toml
 !Dockerfile

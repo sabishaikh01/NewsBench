@@ -1,8 +1,9 @@
-"""HTTP serving for one immutable version of the distilled classifier."""
+"""Serve the NewsBench interface and a checksum-verified ONNX classifier."""
 
 from __future__ import annotations
 
 import logging
+import mimetypes
 import os
 import time
 from collections.abc import AsyncIterator
@@ -12,13 +13,21 @@ from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .predictor import MAX_BATCH, MAX_CHARS, InvalidArticle, Prediction, Predictor
 
 logger = logging.getLogger("uvicorn.error.newsbench")
+WEB = Path(__file__).resolve().with_name("web")
+REPORT = WEB.parents[2] / "reports" / "full" / "report.html"
+PAGE_HEADERS = {
+    "Cache-Control": "no-cache",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+}
 Article = Annotated[
     str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=MAX_CHARS)
 ]
@@ -76,6 +85,17 @@ def create_app(bundle_dir: Path | None = None) -> FastAPI:
 
     app = FastAPI(title="NewsBench", version="1.0.0", lifespan=lifespan)
     app.add_middleware(BodyLimit)
+    # Some Windows installations lack a MIME mapping for self-hosted web fonts.
+    mimetypes.add_type("font/woff2", ".woff2")
+    app.mount("/assets", StaticFiles(directory=WEB / "assets"), name="assets")
+
+    @app.get("/", include_in_schema=False)
+    async def home() -> FileResponse:
+        return FileResponse(WEB / "index.html", media_type="text/html", headers=PAGE_HEADERS)
+
+    @app.get("/report", include_in_schema=False)
+    async def report() -> FileResponse:
+        return FileResponse(REPORT, media_type="text/html", headers=PAGE_HEADERS)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_input(_: Request, exc: RequestValidationError) -> JSONResponse:
