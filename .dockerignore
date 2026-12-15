@@ -1,0 +1,11 @@
+*
+!src/
+!src/__init__.py
+!src/data/
+!src/data/__init__.py
+!src/data/text.py
+!src/inference/
+!src/inference/*.py
+!uv.lock
+!pyproject.toml
+!Dockerfile

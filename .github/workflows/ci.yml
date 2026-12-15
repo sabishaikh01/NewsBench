@@ -1,0 +1,34 @@
+name: test-and-smoke
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          python-version: "3.12"
+      - run: uv lock --check
+      - run: make setup check
+      - run: make smoke
+      - run: uv run --frozen --extra cpu python -m src.cli train --smoke --resume --model cnn
+      - name: Build and check the isolated serving image
+        env:
+          BUNDLE_DIR: ./runs/smoke/bundle
+        run: |
+          docker compose up --build --wait --wait-timeout 120
+          curl --fail --silent http://localhost:8000/health
+          curl --fail --silent -H 'Content-Type: application/json' -d '{"text":"Shares rose"}' http://localhost:8000/predict
+      - if: always()
+        run: docker compose down
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smoke-reports
+          path: |
+            runs/smoke/*.csv
+            runs/smoke/benchmark.json
+            runs/smoke/MODEL_CARD.md

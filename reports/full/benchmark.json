@@ -1,0 +1,35 @@
+{
+  "fp32_version": "696f6971248053c738da",
+  "fp32_bytes": 5876018,
+  "fp32_end_to_end": {
+    "latency_ms": 0.10695,
+    "p95_ms": 0.16008499999999998
+  },
+  "fp32_model_only": {
+    "latency_ms": 0.0202,
+    "p95_ms": 0.021
+  },
+  "fp32_macro_f1": 0.8997483351367394,
+  "int8_version": "f4e797af93cf809c9f81",
+  "int8_bytes": 1473929,
+  "int8_end_to_end": {
+    "latency_ms": 0.106,
+    "p95_ms": 0.15907999999999997
+  },
+  "int8_model_only": {
+    "latency_ms": 0.0311,
+    "p95_ms": 0.033635
+  },
+  "int8_macro_f1": 0.899483107524887,
+  "linear_version": "f22b44f27e2f365049b4",
+  "linear_val_macro_f1": 0.9218057470627495,
+  "linear_test_macro_f1": 0.9220960041582095,
+  "linear_end_to_end": {
+    "latency_ms": 0.12455,
+    "p95_ms": 0.157305
+  },
+  "linear_bytes": 9069269,
+  "default": "linear",
+  "version": "f22b44f27e2f365049b4",
+  "label_agreement": 0.9996052631578948
+}

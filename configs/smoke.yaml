@@ -1,0 +1,27 @@
+output: runs/smoke
+data:
+  root: runs/smoke/data
+  train_limit: 128
+  val_limit: 32
+  test_limit: 32
+train:
+  max_length: 48
+  epochs: 1
+  batch_size: 16
+  accumulation: 2
+  compile: false
+  ema: 0.8
+lora:
+  id: google/bert_uncased_L-4_H-256_A-4
+  revision: 387825ce42dbb39b87911cdf8e383ee3b25184f8
+  rank: 4
+  alpha: 8
+eval:
+  folds: 2
+  bootstrap: 100
+  bench_runs: 8
+tracking:
+  experiment: newsbench-smoke
+tune:
+  trials: 2
+  epochs: 1

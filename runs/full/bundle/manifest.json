@@ -1,0 +1,18 @@
+{
+  "version": "f22b44f27e2f365049b4",
+  "graph": "model.linear.onnx",
+  "labels": [
+    "World",
+    "Sports",
+    "Business",
+    "Sci/Tech"
+  ],
+  "max_length": 4096,
+  "source_model": "ae0807775b61e33e41ba44ecc8e721f0798d2a73f52b3115e4f1fe4f1e313bdc",
+  "data_version": "e4e16fb82b58202d83ae9d53733d5e8550ed2b44a091293ec804abdf59eb0c38",
+  "sha256": {
+    "model.linear.onnx": "16e477003b5fa49559ebd43aa78f003ddd04cda64682015a2856f1c74bd450a2",
+    "tokenizer.json": "693469a7ea3683688236d4240548fa25c4d7d99ddf004dae355d362ba4592b76"
+  },
+  "temperature": 0.853299743922567
+}

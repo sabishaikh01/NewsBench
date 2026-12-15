@@ -1,0 +1,40 @@
+schema: '2.0'
+stages:
+  prepare:
+    cmd: python -m src.cli prepare
+    deps:
+    - path: configs/default.yaml
+      hash: md5
+      md5: ab0108806f31102b945f3dc5056f02b4
+      size: 901
+    - path: src/cli.py
+      hash: md5
+      md5: 64f80e02f6e1efe4f04c1a364bae12cc
+      size: 6236
+    - path: src/data/pipeline.py
+      hash: md5
+      md5: 76394db4efb908cd0f46f6966acba7d0
+      size: 8998
+    - path: src/data/text.py
+      hash: md5
+      md5: c192ea76ccc3bbd6d0b2783d9e09cb50
+      size: 352
+    - path: src/utils/config.py
+      hash: md5
+      md5: 640c9a4ebe135c60d1610138c198b129
+      size: 2584
+    - path: uv.lock
+      hash: md5
+      md5: 64fe3dba806c85022fdfa7b1c3977334
+      size: 856524
+    outs:
+    - path: data/processed
+      hash: md5
+      md5: 65ae6c817901bfef0b893dd3b6cdb3ea.dir
+      size: 20386897
+      nfiles: 4
+    - path: data/raw
+      hash: md5
+      md5: bfeea4155878cbe980b05154aff02045.dir
+      size: 19820267
+      nfiles: 2

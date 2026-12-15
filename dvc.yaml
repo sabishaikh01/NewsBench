@@ -1,0 +1,13 @@
+stages:
+  prepare:
+    cmd: python -m src.cli prepare
+    deps:
+      - src/data/pipeline.py
+      - src/data/text.py
+      - src/utils/config.py
+      - src/cli.py
+      - configs/default.yaml
+      - uv.lock
+    outs:
+      - data/raw
+      - data/processed

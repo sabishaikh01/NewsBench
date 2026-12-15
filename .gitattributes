@@ -1,0 +1,12 @@
+*.sh text eol=lf
+*.py text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.ipynb text eol=lf
+Makefile text eol=lf
+uv.lock text eol=lf
+dvc.lock text eol=lf
+runs/full/bundle/manifest.json text eol=lf
+runs/full/bundle/tokenizer.json binary
+*.onnx binary
+*.png binary

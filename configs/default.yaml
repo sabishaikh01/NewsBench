@@ -1,0 +1,54 @@
+seed: 42
+output: runs/full
+data:
+  root: data
+  val_fraction: 0.1
+  train_limit: 0
+  val_limit: 0
+  test_limit: 0
+baseline:
+  c: 4.0
+bert:
+  id: google/bert_uncased_L-2_H-128_A-2
+  revision: 30b0a37ccaaa32f332884b96992754e246e48c5f
+lora:
+  id: google/bert_uncased_L-4_H-512_A-8
+  revision: 606e4d55252882ac25ba1f1d1a182075830f5a90
+  rank: 16
+  alpha: 32
+train:
+  max_length: 96
+  batch_size: 128
+  accumulation: 1
+  epochs: 3
+  patience: 2
+  warmup: 0.08
+  weight_decay: 0.01
+  clip: 1.0
+  ema: 0.99
+  augment_prob: 0.12
+  precision: auto
+  compile: auto
+  gradient_checkpointing: true
+  lr:
+    cnn: 0.002
+    bert: 0.00005
+    lora: 0.0004
+    student: 0.002
+  dropout: 0.2
+  teacher: lora
+  temperature: 3.0
+  soft_weight: 0.65
+eval:
+  folds: 5
+  bootstrap: 2000
+  target: 0.90
+  bench_runs: 100
+tracking:
+  uri: ""
+  experiment: newsbench
+monitor:
+  current_csv: ""
+tune:
+  trials: 15
+  epochs: 3

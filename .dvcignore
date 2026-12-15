@@ -1,0 +1,4 @@
+# Never include local model or environment contents in dataset outputs.
+.venv/
+runs/
+.cache/

@@ -1,0 +1,21 @@
+repos:
+  - repo: local
+    hooks:
+      - id: lint
+        name: Ruff
+        entry: python -m ruff check src tests scripts
+        language: system
+        pass_filenames: false
+        types: [python]
+      - id: format
+        name: Ruff format
+        entry: python -m ruff format --check src tests scripts
+        language: system
+        pass_filenames: false
+        types: [python]
+      - id: types
+        name: mypy
+        entry: python -m mypy src tests scripts
+        language: system
+        pass_filenames: false
+        types: [python]

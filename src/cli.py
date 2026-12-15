@@ -1,0 +1,184 @@
+"""NewsBench command line. Run from the repository root with python -m src.cli."""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+from pathlib import Path
+
+from omegaconf import DictConfig
+
+from src.utils.config import MODELS, config, model_dir
+
+LOG = logging.getLogger("newsbench")
+
+
+def parser() -> argparse.ArgumentParser:
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument(
+        "command",
+        choices=[
+            "prepare",
+            "train",
+            "evaluate",
+            "explain",
+            "tune",
+            "export",
+            "monitor",
+            "serve",
+            "pipeline",
+            "smoke",
+            "verify",
+        ],
+    )
+    cli.add_argument("--model", choices=["all", *MODELS], default="all")
+    cli.add_argument("--set", dest="overrides", action="append", default=[], metavar="key=value")
+    cli.add_argument("--smoke", action="store_true", help="Use the small, isolated smoke profile")
+    cli.add_argument(
+        "--resume", action="store_true", help="Continue from the most recent complete epoch"
+    )
+    cli.add_argument("--port", type=int, default=8000)
+    cli.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+    return cli
+
+
+def verify(bundle: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    from src.inference.api import create_app
+
+    article = "The team won the championship after a thrilling final."
+    with TestClient(create_app(bundle)) as client:
+        health = client.get("/health")
+        health.raise_for_status()
+        one = client.post("/predict", json={"text": article})
+        one.raise_for_status()
+        batch = client.post(
+            "/batch", json={"texts": [article, "Global markets rallied on Monday."]}
+        )
+        batch.raise_for_status()
+        pred = one.json()
+        if (
+            pred["version"] != health.json()["version"]
+            or abs(sum(pred["probabilities"].values()) - 1) > 1e-5
+            or len(batch.json()["predictions"]) != 2
+            or client.post("/predict", json={"text": " "}).status_code != 422
+        ):
+            raise RuntimeError("API contract check failed")
+        LOG.info("API health, single, batch and rejection checks passed for %s", pred["version"])
+
+
+def train(cfg: DictConfig, args: argparse.Namespace, smoke: bool) -> None:
+    import torch
+
+    from src.data.pipeline import load_splits
+    from src.training.distributed import launch
+    from src.training.records import baseline
+
+    targets = list(MODELS) if args.model == "all" else [args.model]
+    if (
+        args.model == "student"
+        and not (model_dir(cfg, cfg.train.teacher) / "soft_targets.npy").exists()
+    ):
+        targets.insert(0, cfg.train.teacher)
+    splits = load_splits(cfg)
+    for name in targets:
+        if name == "baseline":
+            baseline(cfg, splits)
+            continue
+        last = model_dir(cfg, name) / "checkpoints/last.json"
+        resume = args.resume and (args.model != "all" or last.is_file())
+        if torch.cuda.device_count() > 1 and not args.worker:
+            launch(cfg, name, torch.cuda.device_count(), smoke, resume, args.overrides)
+        else:
+            from src.training.engine import fit
+
+            fit(cfg, name, splits, resume=resume)
+
+
+def main() -> None:
+    args = parser().parse_args()
+    os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+    os.environ.setdefault("HF_DATASETS_DISABLE_PROGRESS_BARS", "1")
+    os.environ.setdefault("MPLBACKEND", "Agg")
+    os.environ.setdefault("MLFLOW_ENABLE_TELEMETRY", "false")
+    os.environ.setdefault("DO_NOT_TRACK", "1")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    for name in ("accelerate", "alembic", "httpx", "httpcore", "matplotlib", "datasets"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+    smoke = args.command == "smoke" or args.smoke
+    cfg = config(smoke, args.overrides)
+    command = args.command
+    root = Path(cfg.output)
+    bundle = Path(os.environ.get("BUNDLE_DIR", str(root / "bundle")))
+    if command == "serve":
+        import uvicorn
+
+        from src.inference.api import create_app
+
+        uvicorn.run(
+            create_app(bundle),
+            host="127.0.0.1",
+            port=args.port,
+        )
+        return
+    if command == "verify":
+        verify(bundle)
+        return
+    from src.data.pipeline import load_splits, prepare
+
+    if not args.worker:
+        prepare(cfg)
+    if command == "prepare":
+        return
+    import torch
+
+    torch.set_num_threads(min(2, os.cpu_count() or 1))
+    if command in ("smoke", "pipeline") and args.model != "all":
+        raise ValueError("Use train --model for individual models")
+    if command in ("smoke", "pipeline", "train"):
+        train(cfg, args, smoke)
+    if command == "train":
+        return
+    splits = load_splits(cfg)
+    if command in ("tune", "smoke"):
+        from src.training.tune import tune
+
+        tune(cfg, splits)
+    if command in ("evaluate", "pipeline", "smoke"):
+        from threadpoolctl import threadpool_limits
+
+        from src.evaluation.report import evaluate
+
+        with threadpool_limits(limits=2):
+            results = evaluate(cfg, splits)
+        LOG.info(
+            "Results\n%s",
+            results[
+                ["model", "macro_f1", "accuracy", "params", "train_seconds", "latency_ms"]
+            ].to_string(index=False),
+        )
+    if command in ("explain", "pipeline", "smoke"):
+        from src.evaluation.explain import explain
+
+        explain(cfg, splits)
+    if command in ("export", "pipeline", "smoke"):
+        from src.inference.export import export
+
+        verify(export(cfg, splits))
+        verify(root / "bundle-fp32")
+        verify(root / "bundle-int8")
+    if command in ("monitor", "pipeline", "smoke"):
+        from src.inference.monitor import monitor
+
+        monitor(cfg, splits)
+    if command in ("pipeline", "smoke"):
+        from scripts.report import render
+
+        (root / "report.html").write_text(render(root), encoding="utf-8")
+    LOG.info("Finished %s. Artifacts in %s", command, root.resolve())
+
+
+if __name__ == "__main__":
+    main()
