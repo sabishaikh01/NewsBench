@@ -55,20 +55,61 @@ def reliability(probs: Floats, labels: Ints, bins: int = 10) -> tuple[pd.DataFra
 
 
 def _macro_f1(confusions: Ints) -> Floats:
-    """Compute class-averaged F1 on a batch of K by K matrices, with zero division = 0."""
-    denom = confusions.sum(axis=1) + confusions.sum(axis=2)
+    """Count invalid answers as false negatives while averaging over the K real topics."""
+    denom = confusions.sum(axis=1)[:, :K] + confusions.sum(axis=2)
     tp = confusions.diagonal(axis1=1, axis2=2)
     return np.asarray((2.0 * tp / np.maximum(denom, 1)).mean(axis=1), dtype=np.float64)
+
+
+def paired_bootstrap(y: Ints, baseline: Ints, predictions: Ints, n: int, seed: int) -> Floats:
+    """Return macro-F1 deltas vs baseline, observed first, then one row per paired draw.
+
+    Each row of predictions is a run on the same ordered test set. Every draw uses
+    one index vector across the reference and all runs, including different seeds.
+    """
+    if n <= 0:
+        raise ValueError("eval.bootstrap must be positive")
+    if (
+        y.ndim != 1
+        or not y.size
+        or baseline.shape != y.shape
+        or predictions.ndim != 2
+        or predictions.shape[1] != y.size
+        or not predictions.size
+    ):
+        raise ValueError("Paired bootstrap requires aligned nonempty test rows")
+    outputs = np.vstack((baseline, predictions))
+    if np.any((y < 0) | (y >= K)) or np.any((outputs < 0) | (outputs > K)):
+        raise ValueError("Invalid class in paired bootstrap")
+
+    # Column K holds unparseable responses. Encode one confusion cell per article.
+    width = K + 1
+    cells = y * width + outputs
+    scores = np.empty((n + 1, len(outputs)), dtype=np.float64)
+    rng = np.random.default_rng(seed)
+    for start in range(0, n + 1, 64):
+        # Bound working memory independently of the number of draws and models.
+        count = min(64, n + 1 - start)
+        indices = rng.integers(len(y), size=(count - int(start == 0), len(y)))
+        if start == 0:
+            indices = np.vstack((np.arange(len(y)), indices))
+        offsets = np.arange(count)[:, None] * K * width
+        for col, run in enumerate(cells):
+            counts = np.bincount((run[indices] + offsets).ravel(), minlength=count * K * width)
+            scores[start : start + count, col] = _macro_f1(counts.reshape(count, K, width))
+    return scores[:, 1:] - scores[:, :1]
 
 
 def _paired_interval(
     y: Ints, a: Ints, b: Ints, n: int, rng: np.random.Generator
 ) -> tuple[float, float, float]:
     """Bootstrap test rows jointly via counts of (truth, A, B) instead of n x rows indices."""
-    counts = np.bincount(y * K**2 + a * K + b, minlength=K**3)
+    # K is a possible prediction for an unparseable answer, never a true label.
+    width = K + int((a == K).any() or (b == K).any())
+    counts = np.bincount(y * width**2 + a * width + b, minlength=K * width**2)
     samples = rng.multinomial(len(y), counts / len(y), size=n)
     # The first matrix is the original sample. Others are paired bootstrap draws.
-    joint = np.vstack((counts, samples)).reshape(n + 1, K, K, K)
+    joint = np.vstack((counts, samples)).reshape(n + 1, K, width, width)
     deltas = _macro_f1(joint.sum(axis=3)) - _macro_f1(joint.sum(axis=2))
     low, high = np.quantile(deltas[1:], [0.025, 0.975])
     return float(deltas[0]), float(low), float(high)

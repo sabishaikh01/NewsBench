@@ -13,6 +13,8 @@ import pytest
 from omegaconf import DictConfig, OmegaConf
 
 from src.data import pipeline
+from src.training.multiseed import fixed_splits
+from src.utils.config import digest
 
 
 @pytest.fixture
@@ -83,6 +85,28 @@ def test_stratified_samples_and_config_changes(news: DictConfig) -> None:
         pipeline.load_splits(news)
     pipeline.prepare(news)
     assert not frames["train"].equals(pipeline.load_splits(news)["train"])
+
+
+@pytest.mark.parametrize("smoke", [False, True])
+def test_multiseed_preserves_rows_order_and_hashes(
+    news: DictConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, smoke: bool
+) -> None:
+    """Vary only training randomness and reread the same pinned files for every seed."""
+    pipeline.prepare(news)
+    paths = [*tmp_path.glob("*/*.parquet"), tmp_path / "processed/manifest.json"]
+    before = {p: digest(p) for p in paths}
+    monkeypatch.setattr(pipeline, "prepare", lambda _: pytest.fail("Unexpected resplit"))
+    reference = fixed_splits(news, smoke)
+    for seed in (42, 43, 44):
+        news.run_seed = seed
+        current = fixed_splits(news, smoke)
+        assert news.seed == 42
+        for split in pipeline.SPLITS:
+            pd.testing.assert_frame_equal(current[split], reference[split], check_exact=True)
+        assert {p: digest(p) for p in paths} == before
+    (tmp_path / "processed/test.parquet").write_bytes(b"corrupt")
+    with pytest.raises(ValueError, match="corrupt"):
+        fixed_splits(news, smoke)
 
 
 def test_integrity_before_publish(

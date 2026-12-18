@@ -19,7 +19,7 @@ import torch
 import torch.nn.functional as F
 from accelerate import Accelerator
 from accelerate.utils import DataLoaderConfiguration, set_seed
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig, OmegaConf, open_dict
 from safetensors.torch import load_file
 from sklearn.metrics import f1_score
 from torch import Tensor, nn
@@ -32,7 +32,7 @@ from src.training.batches import batch_data, loader
 from src.training.distributed import report_oom
 from src.training.records import latency, record
 from src.training.state import EMA, best_weights, checkpoint, restore
-from src.utils.config import digest, model_dir, read_json, save_json
+from src.utils.config import digest, model_dir, read_json, save_json, training_seed
 
 LOG = logging.getLogger(__name__)
 
@@ -93,17 +93,27 @@ def predict(model: nn.Module, data: TensorDataset, size: int, device: torch.devi
 
 
 def signature(cfg: DictConfig, name: str, world: int) -> str:
+    # Extra learning rates must not invalidate checkpoints of earlier models.
+    training = cfg.train.copy()
+    with open_dict(training.lr):
+        for adapter in ("distilbert", "deberta"):
+            if name != adapter:
+                training.lr.pop(adapter, None)
     settings = [
         name,
-        cfg.seed,
+        training_seed(cfg),
         world,
-        OmegaConf.to_yaml(cfg.train, sort_keys=True),
+        OmegaConf.to_yaml(training, sort_keys=True),
         cfg.bert.revision,
         cfg.lora.revision,
         cfg.lora.rank,
         cfg.lora.alpha,
         digest(Path(cfg.data.root) / "processed/manifest.json"),
     ]
+    if cfg.get("run_seed") is not None:
+        settings.append(("fixed-split", cfg.seed))
+    if name in ("distilbert", "deberta"):
+        settings.append(OmegaConf.to_yaml(cfg[name], sort_keys=True))
     if name == "student":
         settings.append(digest(model_dir(cfg, cfg.train.teacher) / "soft_targets.npy"))
     return hashlib.sha256(str(settings).encode()).hexdigest()
@@ -170,16 +180,22 @@ def _fit(
         gradient_accumulation_steps=accumulation,
         mixed_precision=amp,
         dynamo_backend="inductor" if use_compile else "no",
-        dataloader_config=DataLoaderConfiguration(use_seedable_sampler=True, data_seed=cfg.seed),
+        dataloader_config=DataLoaderConfiguration(
+            use_seedable_sampler=True, data_seed=training_seed(cfg)
+        ),
     )
-    set_seed(cfg.seed)
-    tok = tokenizer(cfg)
+    set_seed(training_seed(cfg))
+    tok = tokenizer(cfg, name)
     student = name == "student"
     folder = model_dir(cfg, name)
     folder.mkdir(parents=True, exist_ok=True)
     train = batch_data(splits["train"], tok, cfg, training=True, student=student)
     val = batch_data(splits["val"], tok, cfg)
     net = build(name, cfg, len(tok))
+    if cfg.get("run_seed") is not None:
+        # Keep dropout and other post-initialization randomness on a common stream.
+        # The Accelerate sampler and word deletion use their own training seeds.
+        set_seed(cfg.seed)
     opt = torch.optim.AdamW(
         [p for p in net.parameters() if p.requires_grad], lr=t.lr[name], weight_decay=t.weight_decay
     )

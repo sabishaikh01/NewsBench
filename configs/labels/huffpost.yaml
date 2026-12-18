@@ -1,0 +1,6 @@
+# Only these exact HuffPost categories are eligible. Count all others as unmapped.
+WORLD NEWS: World
+SPORTS: Sports
+BUSINESS: Business
+SCIENCE: Sci/Tech
+TECH: Sci/Tech

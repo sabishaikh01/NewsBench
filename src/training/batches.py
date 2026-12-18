@@ -1,4 +1,4 @@
-"""Deterministic WordPiece batches and aligned distillation targets."""
+"""Deterministic token batches and aligned distillation targets."""
 
 from __future__ import annotations
 
@@ -11,13 +11,15 @@ import torch
 from omegaconf import DictConfig
 from torch import Tensor
 from torch.utils.data import DataLoader, TensorDataset
-from transformers import BertTokenizerFast
+from transformers import PreTrainedTokenizerBase
 
 from src.data.pipeline import augment
-from src.utils.config import digest, model_dir, read_json
+from src.utils.config import digest, model_dir, read_json, training_seed
 
 
-def encode(tokenizer: BertTokenizerFast, texts: list[str], length: int) -> tuple[Tensor, Tensor]:
+def encode(
+    tokenizer: PreTrainedTokenizerBase, texts: list[str], length: int
+) -> tuple[Tensor, Tensor]:
     batches = [
         tokenizer(
             texts[i : i + 2048],
@@ -36,7 +38,7 @@ def encode(tokenizer: BertTokenizerFast, texts: list[str], length: int) -> tuple
 
 def batch_data(
     frame: pd.DataFrame,
-    tok: BertTokenizerFast,
+    tok: PreTrainedTokenizerBase,
     cfg: DictConfig,
     *,
     training: bool = False,
@@ -63,7 +65,7 @@ def batch_data(
         if logits.shape != (len(texts), 4) or not torch.isfinite(logits).all():
             raise ValueError("Teacher predictions do not match training rows")
     elif training:
-        rng = random.Random(cfg.seed)
+        rng = random.Random(training_seed(cfg))
         texts = [augment(t, rng) if rng.random() < cfg.train.augment_prob else t for t in texts]
     ids, mask = encode(tok, texts, cfg.train.max_length)
     return TensorDataset(ids, mask, torch.tensor(frame.label.tolist(), dtype=torch.long), logits)

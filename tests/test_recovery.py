@@ -31,9 +31,12 @@ def test_retry_all_ranks(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Non
         return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setattr(distributed.subprocess, "run", run)
-    distributed.launch(cfg, "cnn", 2, True, False, ["seed=44"])
+    distributed.launch(
+        cfg, "cnn", 2, True, False, ["run_seed=44", "output=run/seed-44"], multiseed=True
+    )
     command, env = events[-1]
-    assert len(events) == 2 and "--resume" in command and "seed=44" in command
+    assert len(events) == 2 and "--resume" in command and "run_seed=44" in command
+    assert "multiseed" in command and "output=run/seed-44" in command
     assert env["NEWSBENCH_BATCH"] == "8" and env["NEWSBENCH_ACCUMULATION"] == "4"
 
 
@@ -53,6 +56,7 @@ def test_resumes_after_first_epoch(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     """Keep the complete model and optimizer schedule but interrupt the worker between epochs."""
     cfg = config(True, ["train.epochs=2", "train.batch_size=4", "train.max_length=12"])
     cfg.train.precision = "no"
+    cfg.run_seed = 43
     cfg.output = str(tmp_path / "run")
     cfg.data.root = str(tmp_path / "data")
     save_json(tmp_path / "data/processed/manifest.json", {"version": "offline-fixture"})
@@ -62,7 +66,7 @@ def test_resumes_after_first_epoch(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         encoding="utf-8",
     )
     tok = BertTokenizerFast(vocab_file=str(vocab))
-    monkeypatch.setattr(engine, "tokenizer", lambda _: tok)
+    monkeypatch.setattr(engine, "tokenizer", lambda _cfg, _name: tok)
     monkeypatch.setattr(engine, "record", Mock())
     monkeypatch.setenv("ACCELERATE_USE_CPU", "true")
     topic = pd.DataFrame(
@@ -81,6 +85,9 @@ def test_resumes_after_first_epoch(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     checkpoint = Path(cfg.output) / "models/cnn/checkpoints/last.json"
     first = read_json(checkpoint)
     assert first["epoch"] == 1
+    cfg.run_seed = 44
+    assert first["signature"] != engine.signature(cfg, "cnn", 1)
+    cfg.run_seed = 43
     monkeypatch.setattr(engine, "checkpoint", persist)
     result = engine.fit(cfg, "cnn", frames, resume=True)
     last = read_json(checkpoint)

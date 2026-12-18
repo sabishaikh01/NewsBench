@@ -8,12 +8,27 @@ from matplotlib.figure import Figure
 from omegaconf import DictConfig, OmegaConf
 from sklearn.metrics import ConfusionMatrixDisplay
 
+from src.evaluation import robustness_report
 from src.evaluation.metrics import LABELS, Floats, Ints
-from src.utils.config import read_json
+from src.evaluation.pareto import card_section, profile_of, read_rows
+from src.utils.config import LLM_VARIANTS, read_json
 
 
-def plot_diagnostics(path: Path, matrix: Ints, bins: pd.DataFrame) -> None:
-    """Plot absolute confusion counts and confidence against empirical accuracy."""
+def plot_diagnostics(path: Path, matrix: Ints, bins: pd.DataFrame | None) -> None:
+    """Show every test outcome, adding the calibration panel only for probability models."""
+    if bins is None:
+        fig = Figure(figsize=(7, 4.6), layout="constrained")
+        ax = fig.subplots()
+        ax.imshow(matrix, cmap="Blues")
+        ax.set_xticks(range(matrix.shape[1]), (*LABELS, "Unparseable"))
+        ax.set_yticks(range(len(LABELS)), LABELS)
+        ax.set(xlabel="Prediction", ylabel="True topic", title="Test predictions")
+        threshold = matrix.max() / 2
+        for (i, j), count in np.ndenumerate(matrix):
+            color = "white" if count > threshold else "black"
+            ax.text(j, i, str(count), ha="center", va="center", color=color)
+        fig.savefig(path, dpi=140)
+        return
     fig = Figure(figsize=(10, 4.6), layout="constrained")
     left, right = fig.subplots(1, 2)
     ConfusionMatrixDisplay(matrix, display_labels=LABELS).plot(
@@ -39,7 +54,7 @@ def plot_diagnostics(path: Path, matrix: Ints, bins: pd.DataFrame) -> None:
 
 def write_errors(folder: Path, test: pd.DataFrame, predicted: Ints, confidence: Floats) -> None:
     """Store every error with a stable row index and summarize frequent confusions."""
-    names = np.asarray(LABELS)
+    names = np.asarray((*LABELS, "Unparseable"))
     labels = test["label"].to_numpy(dtype=int)
     examples = pd.DataFrame(
         {
@@ -83,11 +98,48 @@ def model_card(
         "cnn": "Text CNN trained from scratch with width 3, 5 and 7 filters.",
         "bert": "BERT fine-tuned for sequence classification.",
         "lora": "Low-rank adaptation of BERT query and value projections.",
+        "distilbert": "DistilBERT with LoRA attention adapters and a trainable two-layer head.",
+        "deberta": "DeBERTa-v3-small with LoRA, a trainable pooler and a four-class head.",
+        "embed_lr": (
+            "Frozen MiniLM sentence embeddings with masked mean pooling, L2 normalization "
+            "and logistic regression. Only the linear head is fitted."
+        ),
         "student": "Distilled classifier with mean pooling over WordPiece embeddings.",
+        "llm_zero": "Zero-shot prompting.",
+        "llm_few": "Few-shot prompting with training examples only.",
     }
-    for key in ("bert", "lora"):
+    for key in ("bert", "lora", "distilbert", "deberta", "embed_lr"):
         if key in cfg:
             techniques[key] += f" Weights from {cfg[key].id} at {cfg[key].revision}."
+    llms = results[results["model"].isin(LLM_VARIANTS)]
+    llm_summary = ""
+    if not llms.empty:
+        for row in llms.itertuples():
+            techniques[row.model] += (
+                f" Backend {row.backend}, model {row.model_id} at {row.revision}."
+            )
+        usage = [
+            "model",
+            "shots",
+            "val_unparseable",
+            "test_unparseable",
+            "input_tokens",
+            "output_tokens",
+            "cache_hits",
+            "cost_usd",
+        ]
+        llm_summary = (
+            "\n\n## LLM responses and usage\n\n"
+            "Unparseable answers count as errors. The four topics retain equal weight. "
+            "Hard answers have no probability or calibration metrics.\n\n"
+            + llms[usage].to_markdown(
+                index=False, floatfmt=("", ".0f", ".0f", ".0f", ".0f", ".0f", ".0f", ".8f")
+            )
+        )
+        if (llms["backend"] == "mock").any():
+            llm_summary += (
+                "\n\nMock results check the pipeline only and do not measure LLM quality."
+            )
     architectures = "\n".join(f"- **{name}** {techniques[name]}" for name in results["model"])
     fields = [
         "model",
@@ -99,13 +151,17 @@ def model_card(
         "train_seconds",
         "latency_ms",
     ]
-    table = results[fields].to_markdown(index=False, floatfmt=".4f")
+    measured = results if "backend" not in results else results[results.backend != "mock"]
+    values = measured[fields].astype(object)
+    table = values.where(values.notna(), None).to_markdown(
+        index=False, floatfmt=".4f", missingval="—"
+    )
     counts = ", ".join(f"{key} {len(splits[key]):,}" for key in ("train", "val", "test"))
     small = len(splits["train"]) < 1000 or root.name == "smoke"
     if small:
         verdict = "Small-sample check only. Do not use these scores to make a release decision."
     else:
-        passing = results.loc[results["macro_f1"] > target, "model"].tolist()
+        passing = measured.loc[measured["macro_f1"] > target, "model"].tolist()
         verdict = (
             "Models above target include " + ", ".join(passing) + "."
             if passing
@@ -141,9 +197,13 @@ The target is test macro F1 above {target:.3f}. {verdict}
 Training time is in seconds. Inference latency is in milliseconds on the run hardware.
 Compare timings only when hardware, batching and preprocessing match.
 See [all measures](results.csv) for weighted F1, macro precision and recall, MCC,
-one-vs-rest ROC AUC, negative log likelihood and the multiclass Brier score.
+one-vs-rest ROC AUC, negative log likelihood and the multiclass Brier score.{llm_summary}
 
 {details}
+
+{card_section(read_rows(root / "results.csv"))}
+
+{robustness_report.card_section(robustness_report.load(root, profile_of(cfg)))}
 
 ## Validation and uncertainty
 

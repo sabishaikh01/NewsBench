@@ -1,6 +1,6 @@
 # NewsBench
 
-A reproducible ML project for routing English news articles to **World, Sports, Business or Sci/Tech**. It compares five approaches on [AG News](https://huggingface.co/datasets/fancyzhx/ag_news), then serves a calibrated ONNX classifier through FastAPI.
+A reproducible ML project for routing English news articles to **World, Sports, Business or Sci/Tech**. It supports eight fitted models and two LLM prompting strategies on [AG News](https://huggingface.co/datasets/fancyzhx/ag_news) and serves a calibrated ONNX classifier through FastAPI.
 
 ![NewsBench showing the topic prediction and confidence for a sample technology headline](docs/classifier.png)
 
@@ -8,7 +8,7 @@ A reproducible ML project for routing English news articles to **World, Sports, 
 
 ## Start here
 
-Run commands from the folder containing this README. Use Python 3.11–3.13 and uv. The first training run needs internet access for the dataset and BERT weights. There are no API keys to configure.
+Run commands from the folder containing this README. Use Python 3.11–3.13 and uv. The first training run needs internet access for the dataset and pretrained weights. The default local workflow requires no API key.
 
 ### Run the news classifier
 
@@ -65,7 +65,9 @@ After the training setup use `.\.venv\Scripts\python.exe` on Windows or `.venv/b
 |---|---|
 | Run offline tests | `python -m pytest` |
 | Lint, format check and type check | `python -m ruff check src tests scripts`, `python -m ruff format --check src tests scripts`, `python -m mypy src tests scripts` |
-| Check all five models in one epoch | `python -m src.cli smoke` |
+| Check eight fitted models and two mock LLM variants | `python -m src.cli smoke` |
+| Compare seeds 42, 43 and 44 on a fixed subset | `python -m src.cli multiseed --smoke` |
+| Train all six neural models across three seeds with one TF-IDF reference | `python -m src.cli multiseed --model neural` |
 | Prepare the full dataset and check hashes | `python -m src.cli prepare` |
 | Reproduce the DVC data stage | `python -m dvc repro prepare` |
 | Train all models, evaluate, export, check the API and measure drift | `python -m src.cli pipeline` |
@@ -84,7 +86,7 @@ After the training setup use `.\.venv\Scripts\python.exe` on Windows or `.venv/b
 
 With GNU Make, use `make smoke`, `make train MODEL=lora`, `make pipeline DEVICE=cu128`, `make eval`, `make report`, `make check` or `make serve PROFILE=smoke`. Make uses the CPU extra unless you specify `DEVICE=cu128`. Bash wrappers include `bash scripts/train.sh --smoke`, `bash scripts/eval.sh --smoke` and `bash scripts/serve.sh --smoke`.
 
-**Smoke mode** trains on 128 articles, validates on 32 and scores 32. It runs two short Optuna trials, two-fold baseline cross-validation, export, HTTP contract checks, drift analysis and report generation in `runs/smoke`. The smoke profile uses a smaller LoRA backbone. Its scores only check the pipeline. Use `--smoke` with individual commands or `smoke` as the notebook and report argument.
+**Smoke mode** trains on 128 articles, validates on 32 and scores 32. It runs two short Optuna trials, two-fold baseline cross-validation, export, HTTP contract checks, drift analysis and report generation in `runs/smoke`. The smoke profile uses a smaller BERT backbone for `lora` and smaller adapters for `distilbert` and `deberta`. Its scores only check the pipeline. Use `--smoke` with individual commands or `smoke` as the notebook and report argument.
 
 **Fresh checkout or ZIP** — DVC requires a Git repository. Run `git init` inside an unpacked ZIP before the DVC command if it has no repository. The ordinary preparation and pipeline commands work without Git. Training generates checkpoints, raw data, prediction arrays and MLflow logs locally. Published metrics are under `reports/full`. New runs write to `runs/full` by default. Use `--set output=runs/experiment2` to keep the checked-in serving bundle unchanged.
 
@@ -99,9 +101,15 @@ flowchart TD
     D --> F[Text CNN]
     D --> G[Fine-tuned BERT]
     D --> H[LoRA BERT]
+    D --> P[LoRA DistilBERT]
+    D --> Q[LoRA DeBERTa-v3-small]
+    D --> R[Frozen MiniLM and logistic regression]
+    D --> S[Zero-shot and few-shot prompts]
+    S --> T[Four-label scoring with parse errors]
+    T --> K
     H -->|training logits| I[Distilled student]
     D --> I
-    E & F & G & H & I --> J[Validation calibration and held-out metrics]
+    E & F & G & H & I & P & Q & R --> J[Validation calibration and held-out metrics]
     J --> K[Model card and interactive comparison]
     E & I --> L[ONNX export and parity checks]
     L --> M[Versioned CPU bundles]
@@ -109,7 +117,620 @@ flowchart TD
     D --> O[Evidently drift reports]
 ```
 
+## DistilBERT with LoRA
+
+The `distilbert` model freezes [DistilBERT base uncased](https://huggingface.co/distilbert/distilbert-base-uncased/tree/12040accade4e8a0f71eabdb258fecc2e7e948be) and trains LoRA adapters plus both classification layers. The existing tokenizer uses the same verified WordPiece vocabulary. The first smoke or full run downloads about 268 MB of DistilBERT weights to `.cache/hf`. Offline pytest uses a tiny local model. No new Python packages are required.
+
+| Config key | Full run | Smoke run | Purpose |
+|---|---|---|---|
+| `distilbert.id` | `distilbert/distilbert-base-uncased` | Same | Model repository |
+| `distilbert.revision` | `12040accade4e8a0f71eabdb258fecc2e7e948be` | Same | Immutable revision checked against the pins in `src/models/assets.py` |
+| `distilbert.rank` | 16 | 4 | Adapter rank |
+| `distilbert.alpha` | 32 | 8 | LoRA scaling numerator, divided by rank |
+| `distilbert.targets` | `[q_lin, v_lin]` | Same | Unique attention projections. Also supports `k_lin` and `out_lin` |
+| `train.lr.distilbert` | 0.0002 | Same | AdamW learning rate for the adapters and head |
+
+Run the offline tests, then exercise just this model and its checkpoint recovery.
+
+```bash
+python -m pytest tests/test_distilbert.py
+python -m src.cli train --smoke --model distilbert
+python -m src.cli train --smoke --model distilbert --resume
+```
+
+For a full training run with an independent output folder, use the following commands. The smaller microbatch keeps an effective batch of 128 on one GPU.
+
+```bash
+python -m src.cli train --model distilbert --set output=runs/distilbert --set train.batch_size=16 --set train.accumulation=8
+python -m src.cli evaluate --set output=runs/distilbert
+```
+
+Validation macro-F1 selects the best checkpoint. The test split is reserved for reporting. Inspect `models/distilbert/run.json` under the run folder for the seed, source revision, SHA-256 hashes, adapter settings and MLflow run ID. To check the entire comparison pipeline, run `python -m src.cli smoke` and open `runs/smoke/report.html`. The existing student teacher and the ONNX export choices are unchanged.
+
+## DeBERTa-v3-small with LoRA
+
+The `deberta` model uses [Microsoft's pinned DeBERTa-v3-small](https://huggingface.co/microsoft/deberta-v3-small/tree/a36c739020e01763fe789b4b85e2df55d6180012). Transformers loads this checkpoint with its DeBERTa-v2 implementation, eager relative attention and a case-sensitive SentencePiece tokenizer. Only the LoRA adapters, pooler and four-class head train. Validation macro-F1 selects the checkpoint before test scoring.
+
+Run `uv sync --frozen --extra cu128` for CUDA or `uv sync --frozen --extra cpu` for CPU. The lockfile selects 0.2.1 for the new dependency `sentencepiece>=0.2.1,<0.3`. The first training or smoke run downloads about 289 MB to `.cache/hf`. The loader verifies SHA-256 hashes for the weights, model configuration, tokenizer configuration and SentencePiece vocabulary. The hashes, seed, revision and adapter settings are recorded in MLflow and `models/deberta/run.json`.
+
+| Config key | Full run | Smoke | Purpose |
+|---|---|---|---|
+| `deberta.id` | `microsoft/deberta-v3-small` | Same | Model repository |
+| `deberta.revision` | `a36c739020e01763fe789b4b85e2df55d6180012` | Same | Immutable revision checked against `src/models/assets.py` |
+| `deberta.rank` | 16 | 4 | Adapter rank |
+| `deberta.alpha` | 32 | 8 | LoRA scaling numerator, divided by rank |
+| `deberta.targets` | `[query_proj, value_proj]` | Same | Unique attention projections. Also supports `key_proj` |
+| `train.lr.deberta` | 0.0002 | Same | AdamW learning rate for adapters, pooler and classifier |
+
+Run the offline tests with a tiny local tokenizer and model, then check training and checkpoint recovery with the real backbone.
+
+```bash
+python -m pytest tests/test_deberta.py
+python -m src.cli train --smoke --model deberta
+python -m src.cli train --smoke --model deberta --resume
+```
+
+For a full run with separate output, use the prepared AG News split.
+
+```bash
+python -m src.cli train --model deberta --set output=runs/deberta
+python -m src.cli evaluate --set output=runs/deberta
+```
+
+On one GPU the shared trainer halves the microbatch after a CUDA out-of-memory error and increases accumulation to preserve the effective batch size. It retries from the last completed epoch when available. To start with a smaller microbatch, append `--set train.batch_size=16 --set train.accumulation=8` to the full training command. If even a single example cannot fit, the trainer surfaces the error.
+
+## Sentence embeddings and logistic regression
+
+`embed_lr` converts each article into a 384-dimensional vector using the frozen
+[all-MiniLM-L6-v2 encoder](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/tree/1110a243fdf4706b3f48f1d95db1a4f5529b4d41).
+It averages the last hidden states of the non-padding tokens and L2-normalizes the result.
+The same logistic regression solver as the TF-IDF baseline fits only the training rows.
+Use validation macro-F1 to compare settings. Temperature scaling uses validation predictions
+and the test split is reserved for reporting.
+
+| Config key | Full run | Smoke | Purpose |
+|---|---|---|---|
+| `embed_lr.id` | `sentence-transformers/all-MiniLM-L6-v2` | Same | Frozen encoder repository |
+| `embed_lr.revision` | `1110a243fdf4706b3f48f1d95db1a4f5529b4d41` | Same | Revision pinned in `src/models/assets.py` |
+| `embed_lr.c` | 4.0 | Same | Inverse regularization strength. Must be finite and positive |
+| `embed_lr.batch_size` | 64 | 16 | Articles per encoder pass. Reduce to save memory |
+| `embed_lr.max_length` | 96 | 48 | Maximum WordPiece length including special tokens, from 8 to 256 |
+
+The first run downloads about 91 MB to `.cache/hf` and verifies SHA-256 hashes of
+the weights, encoder configuration and uncased WordPiece vocabulary. The existing
+Transformers, PyTorch and scikit-learn packages are sufficient. The offline tests
+use a tiny local encoder.
+
+```bash
+python -m pytest tests/test_embed_lr.py
+python -m src.cli train --smoke --model embed_lr
+python -m src.cli evaluate --smoke
+```
+
+For a full run in a separate output folder, use the prepared AG News data.
+
+```bash
+python -m src.cli train --model embed_lr --set output=runs/embed_lr --set embed_lr.batch_size=64
+python -m src.cli evaluate --set output=runs/embed_lr
+```
+
+Training time includes computing the training embeddings on CUDA when available (CPU
+otherwise) and fitting the linear head. The CPU latency measurement includes tokenization,
+encoding, pooling and classification for a single article. Total parameters include the
+frozen encoder. The four-class head has 1,540 trainable coefficients and intercepts.
+
+The run stores the complete CPU pipeline in `models/embed_lr/pipeline.joblib` and records
+the seed, revision, hashes and settings in `models/embed_lr/run.json` and MLflow. Only load
+trusted joblib files. Like the TF-IDF baseline, this model refits on each training
+command and has no neural checkpoint to resume. The ONNX serving choices stay
+restricted to the TF-IDF baseline and student. Run `python -m src.cli smoke` to include
+`embed_lr` in the comparison, report and model card.
+
+## Zero-shot and few-shot LLM baseline
+
+`--model llm` runs inference twice over the same validation and test rows. It fits no
+weights. `llm_zero` includes no demonstrations. `llm_few` uses a single balanced sample
+drawn without replacement from **training only** with the configured seed. The exact
+training row positions are saved in the run manifest. Neither prompt contains a
+held-out answer. Use validation macro-F1 to compare the two strategies.
+
+The default local backend uses [Qwen2.5-0.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/tree/7ae557604adf67be50417f59c2c2f167def9a775)
+through Transformers. The first real run downloads about 1 GB into `.cache/hf`.
+NewsBench resumes interrupted Qwen weight downloads when the host supports byte
+ranges. It checks SHA-256 hashes for the complete weights, tokenizer, chat template
+and configuration files before loading. Greedy generation processes one article at a time, using
+BF16 on supported CUDA devices, FP16 on other CUDA devices or FP32 on CPU.
+Prompts plus completions are limited to 4,096 tokens to control memory use.
+No additional packages are required.
+
+| Config key | Default | Meaning |
+|---|---|---|
+| `llm.backend` | `local` | `api` requires explicit opt-in. Smoke requires `mock` |
+| `llm.id` | `Qwen/Qwen2.5-0.5B-Instruct` | Pinned local model |
+| `llm.revision` | `7ae557604adf67be50417f59c2c2f167def9a775` | Immutable local revision |
+| `llm.shots_per_class` | 1 | Training examples per topic for few-shot prompts, from 1 to 3 |
+| `llm.article_chars` | 512 | Character limit for each article, from 64 to 1,024 |
+| `llm.max_new_tokens` | 8 | Completion budget, from 4 to 32 tokens |
+| `llm.api.model` | Empty | Exact versioned model name sent to the provider |
+| `llm.api.revision` | Empty | Provider revision recorded in the cache identity and manifest |
+| `llm.api.input_usd_per_million` | Unset | Explicit USD rate per million input tokens |
+| `llm.api.output_usd_per_million` | Unset | Explicit USD rate per million completion tokens |
+
+### Offline checks
+
+The LLM smoke backend generates deterministic fixture responses, including ambiguous
+answers, without touching the network, downloading Qwen or reading credentials.
+The offline tests also decode with a tiny randomly initialized local Qwen model.
+The wider smoke pipeline needs the existing AG News snapshot and earlier model
+assets cached for a completely offline run.
+
+```bash
+python -m pytest tests/test_llm.py tests/test_llm_api.py
+python -m src.cli train --model llm --smoke
+python -m src.cli evaluate --smoke
+python -m src.cli smoke
+```
+
+### Real local evaluation
+
+The full run generates two answers per validation and test article and can take
+considerably longer than a fitted classifier. Keep the results in a separate folder.
+
+```bash
+python -m src.cli train --model llm --set output=runs/llm
+python -m src.cli evaluate --set output=runs/llm
+```
+
+Only an entire label matches after trimming whitespace and ignoring case.
+The accepted labels are `World`, `Sports`, `Business` and `Sci/Tech`. Ambiguous,
+empty or explanatory replies count as errors. They stay in the accuracy denominator,
+count as false negatives for their true topics and appear in an `Unparseable`
+confusion column. Macro-F1 averages only the four real classes. The prediction
+archives store integer IDs 0–3 and use 4 to mark a parse failure.
+
+Inspect `results.csv`, `MODEL_CARD.md` and each variant's `run.json` and `stats.json`
+for parse failures, tokens, cost, cache hits and provenance. The smoke and pipeline
+commands also generate `report.html`. Hard labels have no probability calibration
+metrics. CPU latency measures prompt construction, tokenization, the chat template,
+local generation, decoding and label parsing on the first test article.
+API and mock CPU timings are left blank. Usage totals cover the validation and test
+calls and exclude the separate CPU timing loop. Existing ONNX serving options stay unchanged.
+
+### Optional API adapter
+
+The adapter is **off by default**. To opt in, set `NEWSBENCH_LLM_URL` to the full HTTPS
+Chat Completions endpoint and supply `NEWSBENCH_LLM_API_KEY` through the process
+environment. Keep credentials out of config files, source control and command arguments.
+Supply all four `llm.api.*` settings in addition to `--set llm.backend=api`. The provider
+must accept greedy chat completions with a seed and report prompt and completion token counts.
+Enabling it sends article excerpts and, in few-shot mode, labeled training examples to the
+provider. Each uncached request may incur charges.
+
+The cache under `.cache/llm_api` stores responses and usage under hashes of the
+endpoint, revision and request content. Changing the model, prompt, seed or decoding
+budget produces a different key. Cache hits add zero new tokens and cost. The estimate
+is the sum of the input and output token counts times their respective rates, divided
+by one million. Set both rates explicitly, even for a free endpoint. HTTP failures
+and missing usage stop the run without automatic retries. Cached responses stay local.
+
+## HuffPost evaluation data
+
+This loader prepares an external evaluation view in memory. It never fits a
+model, changes the AG News splits or uses external labels for model selection.
+No login or API key is required. Run from the project root.
+
+```bash
+python -m src.data.external --set output=runs/phase2-step1
+python -m src.data.external --offline --set output=runs/phase2-step1
+python -m pytest tests/test_external.py
+```
+
+The first command downloads the [pinned JSON Lines file](https://huggingface.co/datasets/heegyu/news-category-dataset/resolve/304a05a55bc6abc0446d8fae0d0771716b6a271a/data.json)
+if no verified copy is available. The second requires a valid cached copy and
+uses local MLflow. The fixture tests run without the download. Both commands
+record counts in `huffpost_manifest.json` under the output folder, which
+defaults to `runs/huffpost`. The manifest includes the MLflow run ID, source
+revision, exact mapping, raw and mapping SHA-256 digests, normalization hash
+and a hash of the ordered text and label columns. MLflow receives counts and
+the manifest. Article text stays local.
+
+| Setting in `configs/default.yaml` | Default | Purpose |
+|---|---|---|
+| `robustness.external_root` | `runs/external` | Verified raw data under `huffpost/<revision>/data.json` |
+| `robustness.label_mapping` | `configs/labels/huffpost.yaml` | Exact, case-sensitive category mapping. Relative paths start at the repo root. |
+
+The loader checks SHA-256 `2cfc51fa4a82a96ecbe251fa383737aa1dea2e0a517f61dece633fcc25a4a065`
+on every read and publishes a download only after verification. The source is
+Rishabh Misra’s [News Category Dataset](https://www.kaggle.com/datasets/rmisra/news-category-dataset),
+from HuffPost, via the [Hugging Face mirror](https://huggingface.co/datasets/heegyu/news-category-dataset)
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+For each mapped row, join the headline and short description with one space
+and apply the same `clean_text` normalization as AG News. Keep either field
+alone when the other is empty. The resulting frame contains `text`, the
+integer `label` in AG News order, and the source `date` as metadata. Only
+`text` is model input. Source order is preserved.
+
+| Target | Source categories | Usable | Empty text dropped |
+|---|---|---:|---:|
+| World | WORLD NEWS | 3,299 | 0 |
+| Sports | SPORTS | 5,077 | 0 |
+| Business | BUSINESS | 5,991 | 1 |
+| Sci/Tech | SCIENCE (2,206), TECH (2,104) | 4,310 | 0 |
+
+The pinned file has 209,527 rows. The default mapping keeps 18,677 and
+drops 190,850. Of those drops, 190,849 are from 37 categories with no
+assigned target, including POLITICS, ENTERTAINMENT, WORLDPOST and THE WORLDPOST.
+One BUSINESS record has empty text. See `unmapped_by_category` for every
+excluded category. The mapped subset covers only these five editorial
+categories and cannot represent the full HuffPost distribution.
+
+### Check HuffPost overlap with AG News
+
+After caching HuffPost, run the audit from the project root with the existing
+AG News snapshot. The command verifies the saved training and validation
+Parquet digests and never opens test articles, prepares data or loads a model.
+The audit always uses local inputs. `--offline` also forces local MLflow.
+
+```bash
+python -m src.evaluation.leakage --offline --set output=runs/phase2-step2
+python -m pytest tests/test_leakage.py
+```
+
+Both loaders apply the same HTML decoding, Unicode NFKC and whitespace
+cleanup once. Exact matches compare the resulting text after case-folding.
+For near matches, the audit splits that text into Unicode words (`\w+`) and
+computes the Jaccard similarity of distinct consecutive three-word sequences.
+The score is the size of the intersection divided by the size of the union.
+An inverted index counts intersections for every pair that shares a trigram.
+Shorter texts receive only the exact check. Comparisons include different
+class labels because two publishers can categorize the same story differently.
+
+| Setting in `configs/default.yaml` | Inclusive cutoff | Reason |
+|---|---:|---|
+| `robustness.leakage.primary` | 0.80 | Require most wording to be shared for default exclusion. |
+| `robustness.leakage.sensitivity` | 0.60 | Check whether allowing more editing changes the counts. |
+
+Use `--set robustness.leakage.primary=0.85` to override a cutoff. The lower
+cutoff must be positive and below the primary cutoff, which cannot exceed 1.
+These are screening rules. Paraphrases and short excerpts can escape them.
+
+The run folder defaults to `runs/leakage` and contains three audit files.
+
+- `leakage.csv` gives exact, near-only and total unique HuffPost counts by
+  mapped class and threshold for `train`, `val` and their `union`. Each ID
+  counts once per group, with exact matches taking priority. `share_mapped`
+  uses all mapped HuffPost rows as its denominator. `share_class` uses only
+  that class. Both are fractions between 0 and 1.
+- `flagged_huffpost_ids.csv` contains one best hit per qualifying ID and split,
+  including the match type, Jaccard score (1 for exact), zero-based AG News
+  row, labels and exclusion flags. Ties favor the earliest reference row.
+  A header-only file means no matches at either cutoff.
+- `leakage.json` records the thresholds, split and source hashes, output hashes,
+  peak non-exact scores, counts and MLflow run ID. MLflow receives the three
+  files and metrics without any article text.
+
+Each `load_huffpost` result exposes `ids` aligned with its unmodified `frame`.
+An ID combines `huffpost:`, the raw file SHA-256 and the original one-based
+JSONL line number. To form a separate evaluation subset, verify the manifest's
+source, mapping and view hashes, then exclude the union of IDs with
+`primary=True` across both splits. Use `sensitivity=True` for the looser rule.
+Keep the full frame for the original comparison. No source rows are deleted.
+
+For the pinned snapshot and default mapping, none of 18,677 mapped articles
+matched 107,828 training or 11,981 validation rows at either cutoff. The
+highest non-exact scores were 0.1905 and 0.1250, respectively. This check
+measures shared wording and cannot rule out coverage of the same event.
+
+### Robustness slices and publication periods
+
+Run the input check from the repository root after preparing the full AG News
+snapshot, caching the pinned HuffPost file and running the leakage audit.
+The pinned BERT, DeBERTa, MiniLM and Qwen tokenizer files must already be in
+`.cache/hf`. The preview checks their hashes and works offline without model
+weights. It reads the verified test parquet and generates the views in memory.
+It does no training, tuning or scoring.
+
+```powershell
+python -m scripts.preview_slices --set output=runs/phase2-step3
+python -m pytest tests/test_robustness_slices.py tests/test_truncation.py tests/test_periods.py
+```
+
+Open `slice_examples.html` in the output directory (default `runs/slices`).
+Each panel shows three examples. The preview favors changed articles so even
+rare cuts are visible. Use the changed counts in `slices_manifest.json` to
+judge how often a slice actually alters the input. The manifest includes the
+seed, source hashes, ordered slice hashes, edit counts and local MLflow run ID.
+MLflow records the manifest, metrics, `period_counts.csv` and `period_ids.csv`.
+Keep the HTML and `slice_examples.json` local because they contain article text.
+
+The following keys live under `robustness.slices` in `configs/default.yaml`.
+For example, add `--set robustness.slices.seed=43 --set output=runs/slices-43`
+to compare a second draw in its own directory.
+
+- `seed` defaults to 42 and is independent of the data split. It controls
+  typo edits, example ordering and period sampling. The first sentence and
+  token boundaries are fixed for a given article and tokenizer.
+- `typo_rates` defaults to `[0.01, 0.03, 0.05]`. Each article gets an RNG
+  initialized from SHA-256 of the seed and text. Stochastic rounding sets a
+  budget of Unicode letter positions. A swap uses two adjacent letters,
+  a deletion or substitution uses one, and no position is reused. Very short
+  inputs can stay unchanged. Punctuation, spaces and digits are preserved.
+- `token_limits` defaults to `[16, 32, 64]`. See the table below for units.
+- `cutoff` defaults to `"2018-01-01"`. Earlier dates are strictly before
+  the cutoff. The later period includes the cutoff. The mapped World category
+  first appears in 2017, so an earlier cutoff can leave a class empty.
+- `leakage_dir` defaults to `runs/phase2-step2`. The loader verifies the
+  audit against the current sources and checks the flagged IDs file hash.
+  The de-duplicated cohort excludes the union of primary flags for training
+  and validation before balancing.
+
+The first-sentence view approximates a headline because the stored AG News
+text has no separate title boundary. It retains sentence punctuation and
+handles common titles, decimals and abbreviations heuristically. On the
+pinned test set, 1,958 of 7,600 articles have a shorter first-sentence view.
+
+| Model | What a budget of K tokens retains |
+| --- | --- |
+| TF-IDF baseline | First K normalized word tokens of at least two word characters, before bigram construction. No encoder length cap. |
+| CNN, student, BERT, LoRA, DistilBERT | BERT WordPiece, including special tokens, capped at `train.max_length`. The CNN uses the same tokenizer as BERT. |
+| DeBERTa | Its own SentencePiece tokenizer with the same encoder cap. |
+| Embedding LR | MiniLM WordPiece capped at `embed_lr.max_length`. |
+| Qwen zero-shot and few-shot | First apply `llm.article_chars`, then retain up to K article tokens ending at a complete character. Prompt instructions and demonstrations keep their original budgets. |
+
+Encoders use the training encoder's padding and truncation. The input IDs and
+attention masks define the slice. Decoded previews can change case or spacing
+and should never be tokenized again for scoring. A 64-token cut may have very
+little effect on short articles.
+
+For each HuffPost cohort and period, rank stable article IDs by SHA-256 of
+the seed and ID, then take the rarest class count per class without replacement.
+The pinned audit excludes zero IDs, so the two selections coincide. Both
+contain 1,612 articles per class earlier and 141 per class later. The time
+panels compare separate articles in the same class. Later-period estimates
+will have more sampling uncertainty, and editorial changes can also affect
+the comparison. No publication date is inferred for AG News.
+
+### Score existing classifiers on shifted data
+
+`python -m src.cli robustness` runs inference only. It dispatches before
+data preparation and never calls training, tuning, cross-validation or
+temperature fitting. The default output is `runs/full` or `runs/smoke`
+with `--smoke`. Each invocation replaces the three robustness data files and
+refreshes the report and model card. Use a separate output directory to
+preserve an earlier comparison.
+
+```powershell
+# Offline CPU checks using existing smoke bundles
+python -m src.cli robustness --smoke
+python -m src.cli robustness --smoke --model baseline --set robustness.model_root=runs/smoke --set output=runs/baseline-check
+
+# Full-profile evaluation, only when ready
+python -m src.cli robustness --model baseline
+python -m src.cli robustness --model distilbert --set robustness.multiseed_root=runs/multiseed
+python -m src.cli robustness --model deberta --set device=cuda --set robustness.batch_size=4
+python -m src.cli robustness
+```
+
+Use `--model all` (default), `neural`, a classifier ID, `llm`, `llm_zero`
+or `llm_few`. Only load trusted local training runs. For each classifier
+the loader verifies the SHA-256 of `models/<id>/pipeline.joblib` or
+`best.safetensors` against `stats.json`, restores the saved `config.json`,
+and applies the positive `calibration.json` temperature marked `fitted_on=val`.
+Transformers need their original pinned assets cached locally. Use the
+training artifacts for comparison because an exported ONNX graph can have
+different scores and its own calibration.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `robustness.device` | `cpu` | `--set device=cuda` is a shortcut for this command. TF-IDF stays on CPU. |
+| `robustness.batch_size` | 16 | Bound the number of articles in one inference batch. |
+| `robustness.model_root` | `null` | Read models and `results.csv` from `output`. Set the source separately when writing elsewhere. |
+| `robustness.multiseed_root` | `null` | Search `seed-<n>/models` in the source itself, or `runs/multiseed` / `runs/multiseed-smoke` for the default source. Override for a custom suite. |
+| `multiseed.seeds` | 42, 43, 44 | Look for these training seeds. Prefer the suite for duplicate seeds. |
+| `multiseed.bootstrap_seed` | 1729 | Seed for reproducible 95% percentile intervals. |
+| `eval.bootstrap` | 2,000 full / 100 smoke | Number of bootstrap draws. |
+
+Incomplete bundles appear as **not run** with a reason when no eligible
+seed remains. The manifest lists skipped seeds even if another seed succeeds.
+Older multi-seed runs can lack per-seed calibration. Their saved logits
+alone are insufficient. Prompt-only LLM runs have no calibrated classifier
+bundle, so no prompt is sent and no cached answer is reused.
+
+The scorer checks the dataset and ordered test view, then requires each
+recomputed clean macro-F1 to match its `results.csv` or suite `per_seed.csv`
+reference within 0.000005. A mismatch stops the command before publication.
+Check the run directory, preprocessing and original precision if this happens.
+Close decisions can differ between CPU FP32 and CUDA BF16. A smoke run
+uses its own reference. It never checks a smoke score against a full score.
+
+Full evaluation requires the pinned local HuffPost snapshot and the verified
+Step 2 audit. For smoke, the command scores up to 32 existing AG News test
+examples and up to four articles per HuffPost class and period per cohort.
+When the external cache or audit is absent, smoke alone can use explicitly
+marked `smoke_fixture` inputs. Invalid checksums still fail. With no trained
+models the command reports availability only. Run the offline tests with
+`python -m pytest tests/test_robustness.py tests/test_robustness_metrics.py tests/test_robustness_models.py`.
+
+**Reading the results**
+
+- `robustness.csv` and the `results` array in `robustness.json` contain the
+  clean score, seven AG News perturbations and six HuffPost views per
+  eligible model at the default settings. Each row includes sample size,
+  macro-F1, accuracy and clean minus slice macro-F1. Positive drops indicate
+  worse performance. Stronger corruption often hurts, but small samples
+  can fluctuate. A confidence interval crossing zero is inconclusive.
+- AG News intervals resample the same article indices for clean and shifted
+  predictions. The two publishers have no article pairing, so HuffPost drops
+  use independent bootstrap samples of each corpus. For multiple training
+  seeds the same resampled articles are shared across seeds, then drops are
+  averaged within each draw. Sample standard deviations across seeds are
+  reported separately. A single run has a blank standard deviation.
+- HuffPost rows include F1 for each class, confusion counts (true rows,
+  predicted columns in label order) and a second macro-F1 on a deterministic
+  class-balanced subset. Multi-seed matrices show mean counts. Exact counts
+  and scores for each seed are in `per_seed`. Structured CSV cells use JSON.
+- `robustness_manifest.json` records input and output checksums, model
+  versions, effective token budgets, calibration hashes, slice and bootstrap
+  settings, and the local MLflow run ID. MLflow receives the metrics, data
+  files, report and model card. The robustness tables contain no article text.
+
+### Read or rebuild the robustness report
+
+After scoring, open `report.html#robustness` in the run folder. The heatmap
+shows each model's macro-F1 above its signed drop. The expandable tables show
+the exact values and 95% bootstrap intervals without JavaScript. The HuffPost
+tables include per-class F1, balanced macro-F1 and the number scored in each
+view. The Step 2 overlap counts cover the entire mapped pool, even when a
+smoke run scores a small sample. `MODEL_CARD.md` contains a compact summary.
+
+To refresh either a complete benchmark or a standalone Step 4 folder from
+saved results, run the matching profile command from the repository root.
+These commands do no scoring or fitting.
+
+```powershell
+python -m scripts.report smoke
+python -m scripts.report smoke --run-dir runs/phase2-step4-smoke --leakage-dir runs/phase2-step2
+python -m scripts.report full
+python -m pytest tests/test_robustness_report.py
+```
+
+The robustness section reads scores only from that folder's `robustness.json`.
+The renderer checks all row profiles against the manifest and the target
+profile, and verifies the result hash when a sidecar manifest exists.
+New results include the verified aggregate Step 2 counts. For older files,
+`--leakage-dir` selects the audit directory (default `runs/phase2-step2`).
+Only a matching SHA-256 is accepted. An absent default audit leaves its
+counts unavailable. Missing measurements and synthetic external fixtures
+never supply scores. Folders without robustness results keep their regular
+benchmark report.
+
+Headline-only approximates a title with the first sentence. The HuffPost
+mapping drops most categories and supplies the only external source and
+the only publication-period comparison. These choices limit the scope of
+the measurements. Smoke scores are for checking the pipeline.
+
+## Multi-seed comparison
+
+**Estimated time on the 6 GB RTX 4050 Laptop GPU is 2½–3 hours for the six neural
+models across all three seeds** with BF16, 96 tokens, batch 128, three epochs and
+cached weights. The original CNN, BERT, LoRA BERT and student logs total 377 seconds
+per seed. Warmed-up synthetic training batches measured about 287 ms for DistilBERT
+and 521 ms for DeBERTa, with validation batches around 80 and 144 ms. At 2,529
+training and 282 validation batches per model per seed, the estimate is 124 minutes
+for training and validation, with extra time for tokenization, teacher predictions,
+checkpointing, scoring and thermal throttling. Downloads, OOM retries and LLM
+generation can add time. The full three-seed benchmark remains to be measured.
+
+Use a checkout with the original AG News snapshot already prepared under `data/`.
+The suite reads the manifest and verifies the processed Parquet files without
+running data preparation. It stops on missing, corrupt or mismatched data.
+
+```bash
+python -m src.cli multiseed --smoke
+python -m src.cli multiseed --smoke --resume
+python -m src.cli multiseed --model neural
+python -m src.cli multiseed --model neural --resume
+```
+
+Smoke mode uses one epoch and takes the first 32 training, 8 validation and 8
+test articles per class from the existing splits, retaining their original order.
+It uses the same 128/32/32 articles for all seeds and the offline LLM mock.
+Full mode uses the entire original training, validation and test partitions.
+The input manifest, file hashes and fingerprints of the actual ordered rows
+appear in the suite manifest. Each run also logs its training seed, split seed
+and ordered row fingerprints in MLflow and `run.json`.
+
+The full neural command covers CNN, BERT, LoRA BERT, the student, DistilBERT
+and DeBERTa. Each student uses its own seed's teacher. With no model filter,
+the suite also includes MiniLM logistic regression and both LLM variants.
+The all-model run requires the configured LLM backend and can take longer.
+Use a separate output directory for a different comparison.
+
+```bash
+python -m src.cli multiseed --set output=runs/all-seeds
+python -m src.cli multiseed --model cnn --set output=runs/cnn-seeds
+```
+
+The suite uses `runs/multiseed` by default and `runs/multiseed-smoke` for smoke.
+Each seed has its own `seed-42`, `seed-43` or `seed-44` directory with independent
+checkpoints, model files and a local MLflow database unless a tracking server
+is configured. The suite never reuses `runs/full` or `runs/smoke`. A nonempty
+directory requires `--resume` with the same command, settings and data.
+Resume verifies completed artifacts, skips completed models and restores an
+interrupted neural model from its last completed epoch when available.
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `seed` | 42 | Fixed split seed for this suite. The data fingerprint includes it |
+| `run_seed` | `null` | Preserves single-run behavior. The suite assigns it independently per run |
+| `multiseed.seeds` | `[42, 43, 44]` | Distinct training seeds beginning with 42 |
+| `multiseed.bootstrap_seed` | 1729 | Fixed RNG seed for shared test-row resampling |
+| `eval.bootstrap` | 2,000 full or 100 smoke | Number of paired resamples |
+
+The training seed controls initialization, training order and augmentation.
+Few-shot prompts use that seed to order and choose training demonstrations.
+Decoding stays fixed. TF-IDF, MiniLM logistic regression and the zero-shot LLM
+run only once at seed 42. Their standard deviations are left blank.
+
+Read `report.html` or `MODEL_CARD.md` for validation-ranked results and
+`results.csv` and `per_seed.csv` for the numerical values. For repeated models
+the report gives the mean and sample standard deviation of macro-F1 across
+seeds. Each bootstrap draw uses the same test indices for every seed and the
+TF-IDF baseline. It computes four-class macro-F1 on those rows, averages
+model-minus-baseline differences over the fitted seeds, then takes the 2.5th
+and 97.5th percentiles over draws. These pointwise intervals describe test-row
+uncertainty conditional on the observed training runs. An interval spanning
+zero leaves the direction of the difference uncertain. Select models using
+validation scores only.
+
+## Reading the Pareto chart
+
+Open [the offline report](reports/full/report.html#pareto) locally or visit
+[`/report`](http://127.0.0.1:8000/report#pareto) while serving the app.
+Each point is labeled with its model ID and profile. Higher test macro-F1 is
+better, faster CPU inference is to the left on a log scale, and bubble area
+represents total parameters including frozen weights. A ring marks a model
+when no other point improves a measure without worsening another. The table
+under the chart gives exact counts and the same comparison in text.
+
+The full benchmark has five measured models, all at seed 42. The frontier
+contains the student, CNN and TF-IDF baseline. DistilBERT, DeBERTa, MiniLM
+and both LLM variants have no full-run scores yet. Their rows say `not run`
+and their metrics are blank. A single neural run cannot estimate seed
+variation. The multi-seed report uses mean test macro-F1 with vertical bars
+of ±1 sample standard deviation and the mean of the seeds’ median CPU times.
+Deterministic models are marked `single-run`. Paired bootstrap intervals
+describe a different source of uncertainty and are reported separately.
+
+Both profiles use `eval.bench_runs=100` after three warm-ups. The timer
+includes preprocessing and inference on the same first test article within
+each run. The CSV records `profile`, `status`, `latency_method`, `bench_runs`
+and `warmup_runs`. A different repetition count, missing timing evidence,
+remote API, mock backend or missing parameter count excludes a point.
+Earlier local LLM timings used a prebuilt prompt and are ineligible. Smoke
+checks have separate reports and never supply points or error bars to the
+full report. To resume a pre-change eight-repeat smoke suite, include
+`--set eval.bench_runs=8` to match its saved configuration.
+
+Run these from the project root with the environment active and the AG News
+snapshot and model weights cached. The smoke checks use fresh output paths.
+
+```bash
+python -m pytest tests/test_pareto.py
+python -m src.cli smoke --set output=runs/pareto-smoke --set data.root=runs/pareto-smoke/data
+python -m src.cli multiseed --smoke --set output=runs/pareto-seeds
+```
+
+Open `report.html` in each output folder. The multi-seed smoke chart should
+show six neural error bars, two single-run models and no mock LLM points.
+The chart depends on the CPU, software and article length. AG News alone
+cannot predict performance on other news sources. Choose models using
+validation scores only.
+
 ## Full-run results
+
+The published benchmark below covers the original five models. The table excludes smoke scores and LLM checks.
 
 Seed 42, **107,828 training**, **11,981 validation** and **7,600 official test** articles. The data pipeline removed 11 overlapping training articles, 46 rows with conflicting labels and 134 other duplicates. It compares case-folded normalized text after Unicode, HTML and whitespace cleanup. Paraphrases can still cross partitions.
 
@@ -129,7 +750,7 @@ The baseline averaged 0.9206 macro-F1 across five stratified training folds. Its
 
 - [Default config](configs/default.yaml) and [smoke overrides](configs/smoke.yaml) use OmegaConf. Repeat `--set` for typed overrides. Use a fresh run path when experimenting, for example `python -m src.cli pipeline --set output=runs/experiment2 --set train.batch_size=64 --set train.accumulation=2`. Changing the seed or split also requires a separate data root to preserve an existing dataset.
 - The Hugging Face loader reads pinned Parquet files. We verify SHA-256 for raw data, processed files, tokenizer, configuration and pretrained weights. DVC tracks raw and processed data. Add your own authorized remote to share a cache. The code never pushes to a remote.
-- Model identifiers are `baseline`, `cnn`, `bert`, `lora` and `student`. The CNN uses widths 3, 5 and 7. BERT uses [two 128-wide layers](https://huggingface.co/google/bert_uncased_L-2_H-128_A-2). PEFT applies rank-16 LoRA to query and value projections in [four 512-wide layers](https://huggingface.co/google/bert_uncased_L-4_H-512_A-8). The student blends hard-label loss using TRL with temperature-scaled KL on the teacher’s original training rows. Training the student automatically builds a missing teacher.
+- Model identifiers are `baseline`, `cnn`, `bert`, `lora`, `student`, `distilbert`, `deberta`, `embed_lr` and `llm`. The CNN uses widths 3, 5 and 7. BERT uses [two 128-wide layers](https://huggingface.co/google/bert_uncased_L-2_H-128_A-2). PEFT applies rank-16 LoRA to query and value projections in [four 512-wide layers](https://huggingface.co/google/bert_uncased_L-4_H-512_A-8). The student blends hard-label loss using TRL with temperature-scaled KL on the teacher’s original training rows. Training the student automatically builds a missing teacher.
 - Training uses SDPA for BERT, non-reentrant gradient checkpointing, gradient clipping, warmup followed by cosine decay, early stopping and EMA validation. Conservative word deletion applies to neural training examples except the aligned student data. Configurable accumulation defaults to two steps in smoke mode and one on the full run.
 - Accelerate selects BF16 or FP16 on CUDA and FP32 on CPU. It enables TorchDynamo’s Inductor backend for `torch.compile` automatically on Linux CUDA. Set `--set train.compile=false` to disable it. Windows ran in eager mode. Multiple visible GPUs trigger single-node DDP through torchrun. Configure `CUDA_VISIBLE_DEVICES` before launch to limit the devices.
 - A CUDA memory failure halves the microbatch and increases accumulation. DDP retries all ranks together. At batch size one the error propagates. Resume uses the last complete epoch and requires the same training config, model, data and world size. Only restore trusted local Accelerate checkpoints or joblib artifacts.

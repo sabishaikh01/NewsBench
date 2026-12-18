@@ -4,6 +4,12 @@ data:
   train_limit: 128
   val_limit: 32
   test_limit: 32
+llm:
+  backend: mock  # Offline fixture only. Smoke cannot enable the API or load an LLM.
+embed_lr:
+  # Keep the real frozen encoder and use the smoke token budget.
+  batch_size: 16
+  max_length: 48
 train:
   max_length: 48
   epochs: 1
@@ -16,10 +22,17 @@ lora:
   revision: 387825ce42dbb39b87911cdf8e383ee3b25184f8
   rank: 4
   alpha: 8
+distilbert:
+  # Exercise the real pretrained backbone with smaller adapters.
+  rank: 4
+  alpha: 8
+deberta:
+  # Use the same pretrained weights and SentencePiece model as a full run.
+  rank: 4
+  alpha: 8
 eval:
   folds: 2
-  bootstrap: 100
-  bench_runs: 8
+  bootstrap: 100  # Multi-seed smoke keeps all three training seeds but shortens the bootstrap.
 tracking:
   experiment: newsbench-smoke
 tune:

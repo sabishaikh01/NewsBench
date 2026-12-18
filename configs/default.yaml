@@ -1,4 +1,8 @@
-seed: 42
+seed: 42  # Data split seed. The multi-seed command never changes it.
+run_seed: null  # Per-run training seed. Null preserves the original single-run RNG stream.
+multiseed:
+  seeds: [42, 43, 44]  # Separate training runs. The first seed also runs fixed references.
+  bootstrap_seed: 1729  # Independent of training. eval.bootstrap sets the number of paired draws.
 output: runs/full
 data:
   root: data
@@ -6,8 +10,49 @@ data:
   train_limit: 0
   val_limit: 0
   test_limit: 0
+robustness:
+  # Read-only evaluation of existing training artifacts. CLI alias: --set device=cuda.
+  device: cpu  # cpu or cuda. The TF-IDF pipeline always runs on CPU.
+  batch_size: 16  # Articles per inference batch. Independent of training batch size.
+  model_root: null  # Defaults to output. Contains models/<id>/ and results.csv.
+  multiseed_root: null  # Auto-discover seed-*/models under model_root or runs/multiseed[-smoke].
+  # Reuse multiseed.bootstrap_seed and eval.bootstrap for 95% intervals.
+  # Evaluation only. The pinned JSON stays separate from the AG News data root.
+  external_root: runs/external
+  # Exact HuffPost category to AG News label. Unlisted categories are counted and dropped.
+  label_mapping: configs/labels/huffpost.yaml
+  leakage:
+    # Inclusive Jaccard cutoffs on unique word trigrams. Only primary defines the default exclusion.
+    primary: 0.80       # Substantial shared wording
+    sensitivity: 0.60   # More permissive check for edited copies
+  slices:
+    seed: 42  # Independent of the AG News split. Controls typos and period sampling.
+    token_limits: [16, 32, 64]  # Includes special tokens for encoder inputs.
+    typo_rates: [0.01, 0.03, 0.05]  # Fractions of eligible characters.
+    cutoff: "2018-01-01"  # Earlier is strictly before this date. Later includes it.
+    leakage_dir: runs/phase2-step2  # Step 2 leakage.json and flagged_huffpost_ids.csv
 baseline:
   c: 4.0
+llm:
+  backend: local  # Local Transformers by default. Only an explicit "api" sends requests.
+  id: Qwen/Qwen2.5-0.5B-Instruct
+  revision: 7ae557604adf67be50417f59c2c2f167def9a775  # SHA-256 pins in src/models/assets.py
+  shots_per_class: 1  # Sample without replacement from each training class, 1 to 3
+  article_chars: 512  # Bound each demonstration and query before constructing the prompt
+  max_new_tokens: 8   # Greedy decoding budget for one label
+  api:
+    # Required only for the API. URL and key come exclusively from the environment.
+    model: ""
+    revision: ""
+    input_usd_per_million: null   # Set the provider's actual input token rate
+    output_usd_per_million: null  # Set the provider's actual output token rate
+embed_lr:
+  # Frozen sentence encoder. ID and revision must match the SHA-256 pins in assets.py.
+  id: sentence-transformers/all-MiniLM-L6-v2
+  revision: 1110a243fdf4706b3f48f1d95db1a4f5529b4d41
+  c: 4.0          # Positive inverse regularization strength for logistic regression
+  batch_size: 64  # Number of texts per embedding pass
+  max_length: 96  # WordPiece tokens including special tokens, at most 256
 bert:
   id: google/bert_uncased_L-2_H-128_A-2
   revision: 30b0a37ccaaa32f332884b96992754e246e48c5f
@@ -16,6 +61,20 @@ lora:
   revision: 606e4d55252882ac25ba1f1d1a182075830f5a90
   rank: 16
   alpha: 32
+distilbert:
+  # The repository and immutable revision match the SHA-256 pins in src/models/assets.py.
+  id: distilbert/distilbert-base-uncased
+  revision: 12040accade4e8a0f71eabdb258fecc2e7e948be
+  rank: 16                 # LoRA bottleneck dimension
+  alpha: 32                # Adapter scaling factor is alpha / rank
+  targets: [q_lin, v_lin]  # Attention projections to adapt
+deberta:
+  # Pinned DeBERTa-v3-small and its case-sensitive SentencePiece tokenizer.
+  id: microsoft/deberta-v3-small
+  revision: a36c739020e01763fe789b4b85e2df55d6180012
+  rank: 16                            # LoRA bottleneck dimension
+  alpha: 32                           # Adapter scaling is alpha / rank
+  targets: [query_proj, value_proj]   # Disentangled attention projections
 train:
   max_length: 96
   batch_size: 128
@@ -34,6 +93,8 @@ train:
     cnn: 0.002
     bert: 0.00005
     lora: 0.0004
+    distilbert: 0.0002  # AdamW learning rate for adapters and classification head
+    deberta: 0.0002     # AdamW learning rate for adapters, pooler and classifier
     student: 0.002
   dropout: 0.2
   teacher: lora
@@ -41,7 +102,7 @@ train:
   soft_weight: 0.65
 eval:
   folds: 5
-  bootstrap: 2000
+  bootstrap: 2000  # Paired test-row resamples for percentile 95% intervals
   target: 0.90
   bench_runs: 100
 tracking:

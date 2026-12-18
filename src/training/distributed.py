@@ -25,7 +25,14 @@ def report_oom(batch: int, accumulation: int) -> None:
 
 
 def launch(
-    cfg: DictConfig, name: str, replicas: int, smoke: bool, resume: bool, overrides: list[str]
+    cfg: DictConfig,
+    name: str,
+    replicas: int,
+    smoke: bool,
+    resume: bool,
+    overrides: list[str],
+    *,
+    multiseed: bool = False,
 ) -> None:
     """Relaunch all ranks together only after a worker reports a CUDA OOM."""
     args = [
@@ -36,7 +43,7 @@ def launch(
         f"--nproc_per_node={replicas}",
         "--module",
         "src.cli",
-        "train",
+        "multiseed" if multiseed else "train",
         "--worker",
         "--model",
         name,

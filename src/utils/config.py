@@ -12,7 +12,21 @@ from typing import Any
 from omegaconf import DictConfig, OmegaConf
 
 ROOT = Path(__file__).resolve().parents[2]
-MODELS = ("baseline", "cnn", "bert", "lora", "student")
+FITTED_MODELS = ("baseline", "cnn", "bert", "lora", "student", "distilbert", "deberta", "embed_lr")
+MODELS = (*FITTED_MODELS, "llm")
+LLM_VARIANTS = ("llm_zero", "llm_few")
+RESULT_MODELS = (*FITTED_MODELS, *LLM_VARIANTS)
+ONCE_MODELS = ("baseline", "embed_lr", "llm_zero")
+NEURAL_MODELS = tuple(name for name in FITTED_MODELS if name not in ONCE_MODELS)
+ADAPTER_TARGETS = {
+    "distilbert": ("q_lin", "k_lin", "v_lin", "out_lin"),
+    "deberta": ("query_proj", "key_proj", "value_proj"),
+}
+
+
+def training_seed(cfg: DictConfig) -> int:
+    """Keep the dataset seed independent of the optional per-run training seed."""
+    return int(cfg.seed if cfg.get("run_seed") is None else cfg.run_seed)
 
 
 def config(smoke: bool = False, overrides: list[str] | None = None) -> DictConfig:
@@ -23,7 +37,51 @@ def config(smoke: bool = False, overrides: list[str] | None = None) -> DictConfi
     if smoke:
         cfg.merge_with(OmegaConf.load(ROOT / "configs/smoke.yaml"))
     cfg.merge_with_dotlist(overrides or [])
+    seeds = cfg.multiseed.seeds
+    if not OmegaConf.is_list(seeds) or len(seeds) < 2:
+        raise ValueError("multiseed.seeds must contain at least two training seeds")
+    run_seed = cfg.seed if cfg.run_seed is None else cfg.run_seed
+    for number in [*seeds, cfg.multiseed.bootstrap_seed, run_seed]:
+        if type(number) is not int or not 0 <= number < 2**32:
+            raise ValueError("Training and bootstrap seeds must be unsigned 32-bit integers")
+    if len(set(seeds)) != len(seeds):
+        raise ValueError("multiseed.seeds must be unique")
     train = cfg.train
+    llm = cfg.llm
+    if smoke and llm.backend != "mock":
+        raise ValueError("Smoke requires llm.backend=mock")
+    if not smoke and llm.backend not in ("local", "api"):
+        raise ValueError("llm.backend must be local or api outside smoke mode")
+    for key, lower, upper in (
+        ("shots_per_class", 1, 3),
+        ("article_chars", 64, 1024),
+        ("max_new_tokens", 4, 32),
+    ):
+        if type(llm[key]) is not int or not lower <= llm[key] <= upper:
+            raise ValueError(f"llm.{key} must be an integer from {lower} to {upper}")
+    embed = cfg.embed_lr
+    if type(embed.c) not in (int, float) or not 0 < embed.c < float("inf"):
+        raise ValueError("embed_lr.c must be finite and positive")
+    if type(embed.batch_size) is not int or embed.batch_size < 1:
+        raise ValueError("embed_lr.batch_size must be a positive integer")
+    if type(embed.max_length) is not int or not 8 <= embed.max_length <= 256:
+        raise ValueError("embed_lr.max_length must be an integer from 8 to 256")
+    for name, allowed in ADAPTER_TARGETS.items():
+        spec = cfg[name]
+        if any(type(x) is not int or x < 1 for x in (spec.rank, spec.alpha)):
+            raise ValueError(f"{name} LoRA rank and alpha must be positive integers")
+        if (
+            not OmegaConf.is_list(spec.targets)
+            or not spec.targets
+            or any(t not in allowed for t in spec.targets)
+            or len(set(spec.targets)) != len(spec.targets)
+        ):
+            raise ValueError(
+                f"{name}.targets must list unique attention projections from {allowed}"
+            )
+        lr = train.lr[name]
+        if type(lr) not in (int, float) or not 0 < lr < float("inf"):
+            raise ValueError(f"train.lr.{name} must be finite and positive")
     if (
         min(
             train.batch_size,
@@ -76,6 +134,6 @@ def read_json(path: Path) -> dict[str, Any]:
 
 
 def model_dir(cfg: DictConfig, name: str) -> Path:
-    if name not in MODELS:
+    if name not in RESULT_MODELS:
         raise ValueError(f"Unknown model {name!r}")
     return Path(cfg.output) / "models" / name

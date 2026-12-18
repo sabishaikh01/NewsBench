@@ -9,7 +9,7 @@ from pathlib import Path
 
 from omegaconf import DictConfig
 
-from src.utils.config import MODELS, config, model_dir
+from src.utils.config import LLM_VARIANTS, MODELS, config, model_dir
 
 LOG = logging.getLogger("newsbench")
 
@@ -21,7 +21,9 @@ def parser() -> argparse.ArgumentParser:
         choices=[
             "prepare",
             "train",
+            "multiseed",
             "evaluate",
+            "robustness",
             "explain",
             "tune",
             "export",
@@ -32,7 +34,7 @@ def parser() -> argparse.ArgumentParser:
             "verify",
         ],
     )
-    cli.add_argument("--model", choices=["all", *MODELS], default="all")
+    cli.add_argument("--model", choices=["all", "neural", *MODELS, *LLM_VARIANTS], default="all")
     cli.add_argument("--set", dest="overrides", action="append", default=[], metavar="key=value")
     cli.add_argument("--smoke", action="store_true", help="Use the small, isolated smoke profile")
     cli.add_argument(
@@ -84,8 +86,13 @@ def train(cfg: DictConfig, args: argparse.Namespace, smoke: bool) -> None:
         targets.insert(0, cfg.train.teacher)
     splits = load_splits(cfg)
     for name in targets:
-        if name == "baseline":
-            baseline(cfg, splits)
+        if name == "llm":
+            from src.training.llm import run_llm
+
+            run_llm(cfg, splits)
+            continue
+        if name in ("baseline", "embed_lr"):
+            baseline(cfg, splits, name)
             continue
         last = model_dir(cfg, name) / "checkpoints/last.json"
         resume = args.resume and (args.model != "all" or last.is_file())
@@ -108,6 +115,25 @@ def main() -> None:
     for name in ("accelerate", "alembic", "httpx", "httpcore", "matplotlib", "datasets"):
         logging.getLogger(name).setLevel(logging.WARNING)
     smoke = args.command == "smoke" or args.smoke
+    if args.command == "robustness":
+        # Never enter prepare(), training, calibration, or cross-validation for this command.
+        from src.evaluation.robustness import run
+
+        overrides = [
+            f"robustness.{item}" if item.startswith("device=") else item for item in args.overrides
+        ]
+        run(config(smoke, overrides), model=args.model, smoke=smoke)
+        return
+    if args.model in LLM_VARIANTS:
+        raise ValueError("Individual LLM variants are only available for robustness")
+    if args.command == "multiseed":
+        # Dispatch before prepare(): a seed comparison must never regenerate a split.
+        from src.training.multiseed import run_suite
+
+        run_suite(args)
+        return
+    if args.model == "neural":
+        raise ValueError("--model neural is only available for multiseed and robustness")
     cfg = config(smoke, args.overrides)
     command = args.command
     root = Path(cfg.output)

@@ -40,6 +40,27 @@ one-vs-rest ROC AUC, negative log likelihood and the multiclass Brier score.
 - [lora diagnostics](models/lora/diagnostics.png) · [per-class report](models/lora/classes.csv) · [error counts](models/lora/error_pairs.csv)
 - [student diagnostics](models/student/diagnostics.png) · [per-class report](models/student/classes.csv) · [error counts](models/student/error_pairs.csv)
 
+## Pareto comparison
+
+CPU time includes preprocessing and inference on the first test article. The chart requires 3 warm-ups followed by 100 repetitions. Repeated runs show the mean of their median times and mean test macro-F1 ± one sample standard deviation across seeds.
+
+| Model | Profile | Test macro-F1 | CPU (ms) | Parameters | Runs | Pareto |
+|---|---|---:|---:|---:|---|---|
+| baseline | full | 0.92210 | 1.4461 | 480,004 | single-run | Yes |
+| cnn | full | 0.90932 | 0.7293 | 3,023,236 | 1 seed · SD unavailable | Yes |
+| bert | full | 0.91418 | 2.5839 | 4,386,436 | 1 seed · SD unavailable | No |
+| lora | full | 0.92178 | 27.0529 | 28,898,824 | 1 seed · SD unavailable | No |
+| student | full | 0.90001 | 0.3921 | 1,468,452 | 1 seed · SD unavailable | Yes |
+| distilbert | full | — | — | — | not run | — |
+| deberta | full | — | — | — | not run | — |
+| embed_lr | full | — | — | — | not run | — |
+| llm_zero | full | — | — | — | not run | — |
+| llm_few | full | — | — | — | not run | — |
+
+### Interpretation
+
+A model is on the Pareto frontier when no other plotted model improves at least one of test macro-F1, CPU latency or total parameter count without worsening another. The comparison uses point estimates. Timings depend on hardware, software and article length. Parameter counts exclude vocabulary storage and runtime memory. AG News is a single historical dataset, so these results cannot establish performance on new sources. Use validation scores for model selection.
+
 ## Validation and uncertainty
 
 Temperature scaling minimizes validation negative log likelihood while preserving class

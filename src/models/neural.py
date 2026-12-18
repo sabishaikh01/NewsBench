@@ -1,13 +1,31 @@
-"""A text CNN, a small distillation student and pretrained BERT classifiers."""
+"""Text CNN, distillation student and pretrained transformer classifiers."""
 
 from __future__ import annotations
 
 import torch
 from omegaconf import DictConfig
 from torch import Tensor, nn
-from transformers import BertForSequenceClassification, BertTokenizerFast
+from transformers import (
+    BertForSequenceClassification,
+    BertTokenizerFast,
+    DebertaV2ForSequenceClassification,
+    DebertaV2Tokenizer,
+    DistilBertForSequenceClassification,
+    PreTrainedTokenizerBase,
+)
 
-from src.models.assets import assets
+from src.models.assets import (
+    DEBERTA_ID,
+    DEBERTA_REVISION,
+    DISTILBERT_ID,
+    DISTILBERT_REVISION,
+    assets,
+)
+
+_BACKBONES = {
+    "deberta": (DEBERTA_ID, DEBERTA_REVISION),
+    "distilbert": (DISTILBERT_ID, DISTILBERT_REVISION),
+}
 
 
 class TextCNN(nn.Module):
@@ -42,7 +60,19 @@ class Student(nn.Module):
         return self.head((x * mask).sum(dim=1) / mask.sum(dim=1).clamp_min(1))
 
 
-def tokenizer(cfg: DictConfig) -> BertTokenizerFast:
+def _check_backbone(name: str, spec: DictConfig) -> None:
+    if name in _BACKBONES and (spec.id, spec.revision) != _BACKBONES[name]:
+        raise ValueError(f"{name} requires the pinned model ID and revision in assets.py")
+
+
+def tokenizer(cfg: DictConfig, name: str = "bert") -> PreTrainedTokenizerBase:
+    """Keep the original WordPiece path for the student, export and BERT models."""
+    if name == "deberta":
+        _check_backbone(name, cfg.deberta)
+        # Native SentencePiece preserves byte fallback for previously unseen characters.
+        return DebertaV2Tokenizer.from_pretrained(
+            assets(cfg.deberta, weights=False), local_files_only=True
+        )
     return BertTokenizerFast.from_pretrained(
         assets(cfg.bert, weights=False), local_files_only=True, do_lower_case=True
     )
@@ -53,24 +83,37 @@ def build(name: str, cfg: DictConfig, vocab: int, *, explain: bool = False) -> n
         return TextCNN(vocab, cfg.train.dropout)
     if name == "student":
         return Student(vocab, cfg.train.dropout)
-    if name not in ("bert", "lora"):
+    if name not in ("bert", "lora", "distilbert", "deberta"):
         raise ValueError(name)
-    model = BertForSequenceClassification.from_pretrained(
-        assets(cfg[name]),
+    spec = cfg[name]
+    _check_backbone(name, spec)
+    # Transformers implements DeBERTa-v3 with the v2 architecture and relative attention.
+    classifier = {
+        "distilbert": DistilBertForSequenceClassification,
+        "deberta": DebertaV2ForSequenceClassification,
+    }.get(name, BertForSequenceClassification)
+    model = classifier.from_pretrained(
+        assets(spec),
         local_files_only=True,
         num_labels=4,
         weights_only=True,
-        attn_implementation="eager" if explain else "sdpa",
+        attn_implementation="eager" if explain or name == "deberta" else "sdpa",
     )
-    if name == "lora":
+    if name in ("lora", "distilbert", "deberta"):
         from peft import LoraConfig, TaskType, get_peft_model
 
+        # Keep all newly initialized layers trainable when PEFT freezes the encoder.
+        heads = {
+            "lora": ["classifier"],
+            "distilbert": ["pre_classifier", "classifier"],
+            "deberta": ["pooler", "classifier"],
+        }
         adapter = LoraConfig(
             task_type=TaskType.SEQ_CLS,
-            r=cfg.lora.rank,
-            lora_alpha=cfg.lora.alpha,
-            target_modules=["query", "value"],
-            modules_to_save=["classifier"],
+            r=spec.rank,
+            lora_alpha=spec.alpha,
+            target_modules=["query", "value"] if name == "lora" else list(spec.targets),
+            modules_to_save=heads[name],
             lora_dropout=0.1,
             bias="none",
         )
