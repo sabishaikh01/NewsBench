@@ -8,6 +8,7 @@ import logging
 import math
 import os
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -229,14 +230,36 @@ def _articles(cfg: DictConfig, smoke: bool, fixed_view: bool) -> Articles:
     )
 
 
-def check_clean(name: str, seed: int, actual: float, stored: float) -> None:
-    """Reject a different classifier or preprocessing before scoring any shifted view."""
-    if not (0 <= actual <= 1 and 0 <= stored <= 1 and abs(actual - stored) <= ROUNDING + 1e-12):
+def check_clean(
+    name: str, seed: int, actual: float, stored: float, *, neural_tolerance: float = 0.0005
+) -> float:
+    """Check one seed before scoring shifted views and return its absolute tolerance."""
+    neural = name in NEURAL_MODELS
+    tolerance = neural_tolerance if neural else ROUNDING
+    # Compare the recorded decimals at the inclusive boundary without an extra epsilon.
+    if not (
+        0 <= actual <= 1
+        and 0 <= stored <= 1
+        and abs(Decimal(str(actual)) - Decimal(str(stored))) <= Decimal(str(tolerance))
+    ):
         raise ValueError(
             f"{name} seed {seed}: clean macro-F1 mismatch, reproduced {actual:.10f}, "
-            f"stored {stored:.10f} (tolerance {ROUNDING}). Check weights, test view, "
+            f"stored {stored:.10f}, difference {actual - stored:+.10g} (tolerance {tolerance}). "
+            "Check weights, test view, "
             "tokenization and inference device/precision."
         )
+    log = LOG.warning if neural and actual != stored else LOG.info
+    log(
+        "%s seed %s clean macro-F1 reproduced %.10f, stored %.10f, "
+        "difference %+.10g within tolerance %g",
+        name,
+        seed,
+        actual,
+        stored,
+        actual - stored,
+        tolerance,
+    )
+    return tolerance
 
 
 def _score(
@@ -261,16 +284,14 @@ def _score(
     texts, truth = articles.texts, articles.truth
     clean = scorer.predict(texts)
     actual = macro_f1(truth, clean)
-    check_clean(name, seed, actual, meta["stored_macro_f1"])
-    LOG.info(
-        "%s seed %s clean macro-F1 %.8f verified against %.8f",
-        name,
-        seed,
-        actual,
-        meta["stored_macro_f1"],
+    stored = meta["stored_macro_f1"]
+    tolerance = check_clean(
+        name, seed, actual, stored, neural_tolerance=opts.neural_clean_tolerance
     )
     meta.update(
         reproduced_macro_f1=actual,
+        clean_macro_f1_diff=actual - stored,
+        clean_tolerance=tolerance,
         test_view_sha256=articles.metadata["test_view_sha256"],
         device="cpu" if name == "baseline" else opts.device,
     )
@@ -371,11 +392,16 @@ def _publish(cfg: DictConfig, manifest: Record, rows: list[Record]) -> Path:
                         "dataset",
                         "test_view_sha256",
                         "calibration_sha256",
+                        "clean_tolerance",
                     )
                 }
             )
         mlflow.log_params(params)
-        metrics = {}
+        metrics = {
+            f"{item['model']}.{item['seed']}.{field}": float(item[field])
+            for item in manifest["bundles"]
+            for field in ("stored_macro_f1", "reproduced_macro_f1", "clean_macro_f1_diff")
+        }
         for row in rows:
             if row["status"] == "measured":
                 for key in (
@@ -413,6 +439,9 @@ def _validate(cfg: DictConfig) -> None:
     limits, rates = list(opts.slices.token_limits), list(opts.slices.typo_rates)
     if opts.device not in ("cpu", "cuda"):
         raise ValueError("device must be cpu or cuda")
+    tolerance = opts.neural_clean_tolerance
+    if type(tolerance) not in (int, float) or not 0 <= tolerance < 1:
+        raise ValueError("robustness.neural_clean_tolerance must be a number in [0, 1)")
     if any(type(v) is not int or v < 1 for v in (cfg.eval.bootstrap, opts.batch_size)):
         raise ValueError("eval.bootstrap and robustness.batch_size must be positive integers")
     if type(opts.slices.seed) is not int:
@@ -456,8 +485,9 @@ def run(cfg: DictConfig, *, model: str, smoke: bool) -> Path:
         bootstrap_seed=seed,
         resamples=draws,
         confidence=0.95,
-        drop_definition="clean macro-F1 minus slice macro-F1",
-        clean_tolerance=ROUNDING,
+        drop_definition="clean macro-F1 reproduced in this run minus slice macro-F1",
+        strict_clean_tolerance=ROUNDING,
+        neural_clean_tolerance=cfg.robustness.neural_clean_tolerance,
         labels=list(LABELS),
         bundles=[],
         excluded_bundles={},

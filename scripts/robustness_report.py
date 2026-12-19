@@ -235,7 +235,7 @@ def _intervals(report: Results) -> str:
         {table}</details>""")
     manifest = report.manifest
     return f"""<h3 id="rb-intervals">Scores and bootstrap intervals</h3>
-    <p>Each interval describes one model’s clean minus slice macro-F1.
+    <p>Each interval compares the clean predictions from this run with the slice predictions.
     AG News uses paired articles. HuffPost and AG News use independent samples.
     An interval spanning zero leaves the direction uncertain.</p>
     <p class="rb-method">{int(manifest["resamples"]):,} resamples · Bootstrap seed {int(manifest["bootstrap_seed"])}

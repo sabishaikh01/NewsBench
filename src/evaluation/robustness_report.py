@@ -36,9 +36,15 @@ class Results:
 
     @property
     def warning(self) -> str:
-        if self.profile == "smoke":
-            return "Smoke results only. These small samples check the pipeline. No full-run robustness scores are shown."
-        return "Full profile. Each drop compares a slice with the same model’s clean AG News test score."
+        profile = (
+            "Smoke results only. These small samples check the pipeline."
+            if self.profile == "smoke"
+            else "Full profile."
+        )
+        return (
+            f"{profile} Every drop uses the clean AG News macro-F1 reproduced in this run "
+            "for the same model and seed. The stored score is used only for verification."
+        )
 
     @property
     def external(self) -> Row:

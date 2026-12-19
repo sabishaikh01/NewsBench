@@ -14,6 +14,9 @@ robustness:
   # Read-only evaluation of existing training artifacts. CLI alias: --set device=cuda.
   device: cpu  # cpu or cuda. The TF-IDF pipeline always runs on CPU.
   batch_size: 16  # Articles per inference batch. Independent of training batch size.
+  # Maximum absolute clean macro-F1 difference for neural models across devices/precisions.
+  # baseline and embed_lr always use 0.000005. Zero requires an exact neural match.
+  neural_clean_tolerance: 0.0005
   model_root: null  # Defaults to output. Contains models/<id>/ and results.csv.
   multiseed_root: null  # Auto-discover seed-*/models under model_root or runs/multiseed[-smoke].
   # Reuse multiseed.bootstrap_seed and eval.bootstrap for 95% intervals.

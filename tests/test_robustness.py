@@ -191,6 +191,80 @@ def test_reproduction_fails_before_any_slice(
         rb.check_clean("baseline", 42, 0.92209, 0.92210)
 
 
+@pytest.mark.parametrize("model", ["baseline", "embed_lr"])
+def test_sklearn_clean_tolerance_is_fixed(model: str) -> None:
+    assert rb.check_clean(model, 42, 0.800005, 0.8) == 5e-6
+    with pytest.raises(ValueError, match="clean macro-F1 mismatch"):
+        rb.check_clean(model, 42, 0.8001, 0.8, neural_tolerance=0.01)
+
+
+@pytest.mark.parametrize("model", rb.NEURAL_MODELS)
+def test_neural_clean_tolerance_and_warning(model: str, caplog: pytest.LogCaptureFixture) -> None:
+    rb.check_clean(model, 42, 0.8, 0.8)
+    assert not caplog.records
+    assert rb.check_clean(model, 42, 0.7999, 0.8) == 5e-4
+    assert len(caplog.records) == 1 and caplog.records[0].levelname == "WARNING"
+    assert f"{model} seed 42" in caplog.text and "difference -0.0001" in caplog.text
+    rb.check_clean(model, 42, 0.8005, 0.8)
+    with pytest.raises(ValueError, match="clean macro-F1 mismatch"):
+        rb.check_clean(model, 42, 0.801, 0.8)
+    with pytest.raises(ValueError, match="clean macro-F1 mismatch"):
+        rb.check_clean(model, 42, 0.8005000000001, 0.8)
+
+
+def test_bert_cpu_reproduction_and_override() -> None:
+    scores = (0.9140427087, 0.9141787853)
+    default = config().robustness.neural_clean_tolerance
+    assert rb.check_clean("bert", 42, *scores, neural_tolerance=default) == 5e-4
+    tighter = config(False, ["robustness.neural_clean_tolerance=0.0001"])
+    with pytest.raises(ValueError, match="clean macro-F1 mismatch"):
+        rb.check_clean(
+            "bert", 42, *scores, neural_tolerance=tighter.robustness.neural_clean_tolerance
+        )
+
+
+def test_drops_use_reproduced_clean_and_record_difference(
+    settings: DictConfig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _bundle(settings, _data(settings), "bert")
+    root = Path(settings.output)
+    reference = root / "results.csv"
+    reference.write_text("model,macro_f1,temperature\nbert,0.9999,2.0\n", encoding="utf8")
+    before = digest(reference)
+    mock = _mock(monkeypatch)
+    settings.robustness.neural_clean_tolerance = 0.00005
+    with pytest.raises(ValueError, match="clean macro-F1 mismatch"):
+        rb.run(settings, model="bert", smoke=True)
+    assert mock.return_value.predict.call_count == 1
+    assert not (root / "robustness.json").exists()
+
+    settings.robustness.neural_clean_tolerance = 0.0002
+    result = read_json(rb.run(settings, model="bert", smoke=True))
+    assert "bert seed 42" in caplog.text and "difference +0.0001" in caplog.text
+    assert digest(reference) == before
+    manifest = read_json(root / "robustness_manifest.json")
+    assert result["manifest"]["bundles"] == manifest["bundles"]
+    bundle = manifest["bundles"][0]
+    assert bundle["stored_macro_f1"] == 0.9999
+    assert bundle["reproduced_macro_f1"] == 1.0
+    assert bundle["clean_macro_f1_diff"] == pytest.approx(0.0001)
+    assert bundle["clean_tolerance"] == 0.0002
+    for row in result["results"]:
+        assert row["drop"] == pytest.approx(1.0 - row["macro_f1"])
+        assert row["per_seed"][0]["drop"] == pytest.approx(row["drop"])
+    headline = next(r for r in result["results"] if r["slice"] == "headline")
+    assert headline["ci_low"] == headline["ci_high"] == headline["drop"] == 0.0
+    for file in ("report.html", "MODEL_CARD.md"):
+        assert "clean AG News macro-F1 reproduced in this run" in (root / file).read_text("utf8")
+
+
+@pytest.mark.parametrize("bad", [-1e-4, float("nan"), float("inf"), True, 1])
+def test_invalid_neural_tolerance_rejected(settings: DictConfig, bad: float) -> None:
+    settings.robustness.neural_clean_tolerance = bad
+    with pytest.raises(ValueError, match="neural_clean_tolerance"):
+        rb.run(settings, model="bert", smoke=True)
+
+
 def test_corruption_and_incomplete_calibration(
     settings: DictConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:

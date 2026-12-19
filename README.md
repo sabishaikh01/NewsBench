@@ -525,6 +525,7 @@ different scores and its own calibration.
 | --- | --- | --- |
 | `robustness.device` | `cpu` | `--set device=cuda` is a shortcut for this command. TF-IDF stays on CPU. |
 | `robustness.batch_size` | 16 | Bound the number of articles in one inference batch. |
+| `robustness.neural_clean_tolerance` | 0.0005 | Maximum absolute difference in clean macro-F1 for neural models. Use a value in [0, 1) or zero for an exact match. |
 | `robustness.model_root` | `null` | Read models and `results.csv` from `output`. Set the source separately when writing elsewhere. |
 | `robustness.multiseed_root` | `null` | Search `seed-<n>/models` in the source itself, or `runs/multiseed` / `runs/multiseed-smoke` for the default source. Override for a custom suite. |
 | `multiseed.seeds` | 42, 43, 44 | Look for these training seeds. Prefer the suite for duplicate seeds. |
@@ -537,12 +538,20 @@ Older multi-seed runs can lack per-seed calibration. Their saved logits
 alone are insufficient. Prompt-only LLM runs have no calibrated classifier
 bundle, so no prompt is sent and no cached answer is reused.
 
-The scorer checks the dataset and ordered test view, then requires each
-recomputed clean macro-F1 to match its `results.csv` or suite `per_seed.csv`
-reference within 0.000005. A mismatch stops the command before publication.
-Check the run directory, preprocessing and original precision if this happens.
-Close decisions can differ between CPU FP32 and CUDA BF16. A smoke run
-uses its own reference. It never checks a smoke score against a full score.
+The scorer checks the dataset and ordered test view, then compares each
+reproduced clean macro-F1 with its `results.csv` or suite `per_seed.csv`
+reference. The scikit-learn classifiers `baseline` and `embed_lr` always use
+a strict absolute tolerance of 0.000005. Neural models use 0.0005 by default
+because CPU FP32 and GPU BF16 can give different predictions on close
+decisions. Use `--set robustness.neural_clean_tolerance=0.0001` to tighten
+the neural check. A difference above the applicable tolerance stops the run
+before publication. Smoke runs use their own references.
+
+Any accepted nonzero neural difference logs a warning. Each entry in
+`robustness.json` under `manifest.bundles` and in `robustness_manifest.json`
+under `bundles` records `stored_macro_f1`, `reproduced_macro_f1`,
+`clean_macro_f1_diff` (reproduced minus stored) and `clean_tolerance`.
+Stored scores serve only as verification references.
 
 Full evaluation requires the pinned local HuffPost snapshot and the verified
 Step 2 audit. For smoke, the command scores up to 32 existing AG News test
@@ -557,7 +566,8 @@ models the command reports availability only. Run the offline tests with
 - `robustness.csv` and the `results` array in `robustness.json` contain the
   clean score, seven AG News perturbations and six HuffPost views per
   eligible model at the default settings. Each row includes sample size,
-  macro-F1, accuracy and clean minus slice macro-F1. Positive drops indicate
+  macro-F1, accuracy and the drop. Each drop subtracts slice macro-F1 from
+  the clean macro-F1 reproduced in this run for that model and seed. Positive drops indicate
   worse performance. Stronger corruption often hurts, but small samples
   can fluctuate. A confidence interval crossing zero is inconclusive.
 - AG News intervals resample the same article indices for clean and shifted
