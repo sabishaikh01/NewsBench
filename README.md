@@ -1,6 +1,8 @@
 # NewsBench
 
-A reproducible ML project for routing English news articles to **World, Sports, Business or Sci/Tech**. It supports eight fitted models and two LLM prompting strategies on [AG News](https://huggingface.co/datasets/fancyzhx/ag_news) and serves a calibrated ONNX classifier through FastAPI.
+NewsBench classifies English articles as **World, Sports, Business or Sci/Tech** and serves a calibrated ONNX classifier through FastAPI.
+**Five models have full-run results** on [AG News](https://huggingface.co/datasets/fancyzhx/ag_news) — TF-IDF with logistic regression, Text CNN, fine-tuned BERT, LoRA BERT and the distilled student.
+LoRA for DistilBERT and DeBERTa-v3-small, MiniLM embeddings with logistic regression, and zero-shot and few-shot Qwen prompting are implemented but have no full-run results yet.
 
 ![NewsBench showing the topic prediction and confidence for a sample technology headline](docs/classifier.png)
 
@@ -94,27 +96,56 @@ With GNU Make, use `make smoke`, `make train MODEL=lora`, `make pipeline DEVICE=
 
 ```mermaid
 flowchart TD
-    A[AG News pinned Parquet] --> B[Validate schema and hashes]
-    B --> C[Normalize, remove overlaps, stratify]
-    C --> D[DVC data snapshot]
-    D --> E[TF-IDF and logistic regression]
-    D --> F[Text CNN]
-    D --> G[Fine-tuned BERT]
-    D --> H[LoRA BERT]
-    D --> P[LoRA DistilBERT]
-    D --> Q[LoRA DeBERTa-v3-small]
-    D --> R[Frozen MiniLM and logistic regression]
-    D --> S[Zero-shot and few-shot prompts]
-    S --> T[Four-label scoring with parse errors]
+    A["AG News pinned Parquet"]
+    B["Validate schema and hashes"]
+    C["Normalize, remove overlaps, stratify"]
+    D["DVC data snapshot"]
+    E["TF-IDF and logistic regression"]
+    F["Text CNN"]
+    G["Fine-tuned BERT"]
+    H["LoRA BERT"]
+    P["LoRA DistilBERT"]
+    Q["LoRA DeBERTa-v3-small"]
+    R["Frozen MiniLM and logistic regression"]
+    S["Zero-shot and few-shot prompts"]
+    T["Four-label scoring with parse errors"]
+    I["Distilled student"]
+    J["Validation calibration and held-out metrics"]
+    K["Model card and interactive comparison"]
+    L["ONNX export and parity checks"]
+    M["Versioned CPU bundles"]
+    N["FastAPI single and batch inference"]
+    O["Evidently drift reports"]
+
+    A --> B
+    B --> C
+    C --> D
+    D --> E
+    D --> F
+    D --> G
+    D --> H
+    D --> P
+    D --> Q
+    D --> R
+    D --> S
+    S --> T
     T --> K
-    H -->|training logits| I[Distilled student]
+    H -->|training logits| I
     D --> I
-    E & F & G & H & I & P & Q & R --> J[Validation calibration and held-out metrics]
-    J --> K[Model card and interactive comparison]
-    E & I --> L[ONNX export and parity checks]
-    L --> M[Versioned CPU bundles]
-    M --> N[FastAPI single and batch inference]
-    D --> O[Evidently drift reports]
+    E --> J
+    F --> J
+    G --> J
+    H --> J
+    I --> J
+    P --> J
+    Q --> J
+    R --> J
+    J --> K
+    E --> L
+    I --> L
+    L --> M
+    M --> N
+    D --> O
 ```
 
 ## DistilBERT with LoRA
@@ -779,6 +810,11 @@ AG News training or validation data.
 | LoRA BERT | 0.9217 | 0.8986 | 0.8253 | 0.8992 | 0.7482 |
 | Distilled student | 0.8997 | 0.8861 | 0.8351 | 0.8726 | 0.6731 |
 
+**Compare truncation drops across model families with care.** Each model uses
+its own tokenizer. TF-IDF counts words, the BERT family counts WordPieces
+including special tokens, and DeBERTa uses SentencePiece. The same token
+budget can therefore retain different amounts of text.
+
 All scores are macro-F1 for seed 42. Clean scores are CPU reproductions.
 For neural models, they can differ from the stored GPU/BF16 scores in the
 main results table by up to about 0.0005. DistilBERT, DeBERTa, the embedding
@@ -795,6 +831,25 @@ baseline and the LLM baselines have not yet run with the full profile.
 - The balanced HuffPost samples contained 564 articles in the later period
   and 6,448 in the earlier period. The reported intervals compare each period
   with clean AG News, so they cannot establish a change between periods.
+
+**How many articles changed?**
+
+Keeping only the first sentence changed **1,958 of 7,600** AG News test
+articles. Typos affected **7,583** articles at 1% and **7,600** at both
+3% and 5%. The rates apply to eligible letters within each article.
+
+The table shows how many of the 7,600 articles each token budget shortened.
+The saved `runs/phase2-step3/slices_manifest.json` includes tokenizer checks
+even for models without full-run scores. A changed input can still produce
+the same prediction.
+
+| Tokenizer and models | 16 tokens | 32 tokens | 64 tokens |
+|---|---:|---:|---:|
+| Words (TF-IDF) | 7,550 | 5,233 | 119 |
+| BERT WordPiece (CNN, BERT, LoRA BERT, student, DistilBERT) | 7,600 | 7,112 | 1,058 |
+| MiniLM WordPiece (embedding baseline) | 7,600 | 7,112 | 1,058 |
+| SentencePiece (DeBERTa) | 7,600 | 7,010 | 802 |
+| Qwen (zero-shot and few-shot, including the article character limit) | 7,600 | 6,996 | 1,024 |
 
 **Limits**
 

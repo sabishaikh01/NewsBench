@@ -132,8 +132,9 @@ def _bundle(folder: Path, expected_seed: int | None, smoke: bool) -> Bundle:
         raise ValueError(f"Test view mismatch between {folder} and {table}")
     if row.get("mlflow_run") and row["mlflow_run"] != run.get("mlflow_run"):
         raise ValueError(f"Reference points to a different training run for {folder}")
-    # Only Phase 1 suites use a 32-row view into the full verified test parquet.
-    fixed_view = is_suite and smoke and cfg.data.test_limit == 0
+    # An expanded suite's linear models can use seed-42/results.csv and still
+    # share the neural suite's class-balanced view of the full test parquet.
+    fixed_view = smoke and cfg.data.test_limit == 0
     if fixed_view and not view:
         raise ValueError(f"Missing suite smoke test view SHA-256 in {folder}")
     metadata = dict(
@@ -179,7 +180,7 @@ def _discover(cfg: DictConfig, name: str, smoke: bool) -> tuple[dict[int, Bundle
         folder = suite / f"seed-{seed}" / "models" / name
         if folder.is_dir() and (name in NEURAL_MODELS or not single.is_dir()):
             candidates.append((folder, seed))
-    if single.is_dir() or not candidates:
+    if not candidates or (single.is_dir() and all(p != single for p, _ in candidates)):
         candidates.append((single, None))
     bundles: dict[int, Bundle] = {}
     skipped = []

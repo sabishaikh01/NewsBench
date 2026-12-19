@@ -521,7 +521,10 @@ def main() -> None:
     root = args.run_dir or ROOT / "runs" / args.profile
     logging.basicConfig(level=logging.INFO)
     direct = (root / "robustness.json").is_file()
-    discover = args.profile == "full" and (args.run_dir is None or not direct)
+    suite = (root / "per_seed.csv").is_file() and (root / "manifest.json").is_file()
+    discover = (args.profile == "full" and args.run_dir is None) or (
+        not direct and (args.profile == "full" or suite)
+    )
     if discover or direct:
         audit = args.leakage_dir / "leakage.json" if args.leakage_dir else None
         page, card = write_robustness(root, args.profile, audit, discover=discover)
