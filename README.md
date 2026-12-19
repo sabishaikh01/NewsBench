@@ -763,6 +763,47 @@ The neural runs used three epochs, BF16, one RTX 4050 Laptop GPU with 6 GB VRAM,
 
 The baseline averaged 0.9206 macro-F1 across five stratified training folds. Its test advantage over LoRA was 0.00031 with a paired 95% bootstrap interval of −0.00522 to +0.00570. The two models were close on this split. LoRA had the lowest calibrated negative log likelihood at 0.22577. The baseline most often confused Business with Sci/Tech, with 257 errors between those two labels.
 
+## Robustness
+
+The five trained models were scored without retraining on perturbed AG News test
+articles and on 18,677 HuffPost News Category articles mapped to the four
+topics. The mapping drops most HuffPost categories. A leakage audit found no
+exact or near-duplicate overlap between the mapped HuffPost articles and the
+AG News training or validation data.
+
+| Model | Clean | First sentence | 16 tokens | 5% typos | HuffPost |
+|---|---:|---:|---:|---:|---:|
+| TF-IDF + logistic regression | 0.9221 | 0.9078 | 0.8867 | 0.9058 | 0.7132 |
+| Text CNN | 0.9093 | 0.8929 | 0.8251 | 0.8705 | 0.6734 |
+| Fine-tuned BERT | 0.9140 | 0.8961 | 0.8423 | 0.8994 | 0.7524 |
+| LoRA BERT | 0.9217 | 0.8986 | 0.8253 | 0.8992 | 0.7482 |
+| Distilled student | 0.8997 | 0.8861 | 0.8351 | 0.8726 | 0.6731 |
+
+All scores are macro-F1 for seed 42. Clean scores are CPU reproductions.
+For neural models, they can differ from the stored GPU/BF16 scores in the
+main results table by up to about 0.0005. DistilBERT, DeBERTa, the embedding
+baseline and the LLM baselines have not yet run with the full profile.
+
+- On clean AG News, the TF-IDF baseline and LoRA BERT scored within 0.0005
+  of each other. On HuffPost, the two BERT-based models scored about 0.75,
+  the baseline 0.71 and the CNN and student about 0.67.
+- At 5% character noise, macro-F1 dropped by 0.015 to 0.022 for the baseline,
+  BERT and LoRA, and by 0.027 to 0.039 for the student and CNN.
+- Truncating to 16 tokens lowered macro-F1 by 0.035 for the baseline and
+  0.065 to 0.096 for the other models. At 64 tokens, the largest drop was
+  under 0.004.
+- The balanced HuffPost samples contained 564 articles in the later period
+  and 6,448 in the earlier period. The reported intervals compare each period
+  with clean AG News, so they cannot establish a change between periods.
+
+**Limits**
+
+The first sentence only approximates a headline because AG News combines
+the title and description. HuffPost is a single external source, and its
+scores reflect both classification errors and possible disagreements in
+label mapping. The neural results cover one training seed. Full tables and
+95% bootstrap intervals for the drops are in the local `runs/full/report.html`.
+
 ## Training and reproducibility
 
 - [Default config](configs/default.yaml) and [smoke overrides](configs/smoke.yaml) use OmegaConf. Repeat `--set` for typed overrides. Use a fresh run path when experimenting, for example `python -m src.cli pipeline --set output=runs/experiment2 --set train.batch_size=64 --set train.accumulation=2`. Changing the seed or split also requires a separate data root to preserve an existing dataset.
