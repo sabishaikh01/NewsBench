@@ -116,6 +116,13 @@ flowchart TD
     M["Versioned CPU bundles"]
     N["FastAPI single and batch inference"]
     O["Evidently drift reports"]
+    subgraph robustness["Robustness"]
+        U["HuffPost loader and label mapping"]
+        V["Leakage audit for exact and near duplicates"]
+        W["HuffPost cohorts and publication periods"]
+        X["AG News perturbation slices"]
+        Y["Robustness evaluation without retraining"]
+    end
 
     A --> B
     B --> C
@@ -146,6 +153,15 @@ flowchart TD
     L --> M
     M --> N
     D --> O
+    U --> V
+    D -->|Training and validation articles| V
+    V -->|Mapped and deduplicated| W
+    D -->|Test articles| X
+    D -->|Clean test set| Y
+    X -->|First sentence, truncation and typos| Y
+    W --> Y
+    J -->|Calibrated classifiers| Y
+    Y -->|Scores, drops and intervals| K
 ```
 
 ## DistilBERT with LoRA
