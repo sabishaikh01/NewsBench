@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -14,15 +16,19 @@ from src.utils.config import RESULT_MODELS, ROOT, digest, read_json
 Row = dict[str, Any]
 TOPICS = ("World", "Sports", "Business", "Sci/Tech")
 COHORTS = ("huffpost_full", "huffpost_deduplicated")
-LIMITS = (
-    "Headline-only uses the first sentence as an approximation of the headline. "
-    "The HuffPost mapping drops most categories to match the four AG News topics. "
-    "The time shift covers HuffPost only. HuffPost is the single external source, "
-    "so results depend on the mapping, sampling, date cutoff and perturbation choices. "
-    "They cannot establish performance on other publishers."
-)
 START = "<!-- NewsBench robustness start -->"
 END = "<!-- NewsBench robustness end -->"
+
+
+@dataclass(frozen=True)
+class NotRun:
+    """A requested profile with no matching saved run."""
+
+    profile: str
+
+    @property
+    def message(self) -> str:
+        return f"Status · not run. No saved robustness results for the {self.profile} profile."
 
 
 @dataclass(frozen=True)
@@ -49,6 +55,26 @@ class Results:
     @property
     def external(self) -> Row:
         return dict(self.manifest.get("external", {}))
+
+    @property
+    def limits(self) -> str:
+        views = self.external.get("views", {})
+        earlier = views.get("huffpost_full_earlier", {}).get("n")
+        later = views.get("huffpost_full_later", {}).get("n")
+        periods = ""
+        if isinstance(earlier, int) and isinstance(later, int) and 0 < later < earlier:
+            periods = (
+                f"The later period has a smaller balanced sample ({later:,} articles "
+                f"compared with {earlier:,} earlier), which limits precision. "
+            )
+        return (
+            "Headline-only uses the first sentence as an approximation of the headline. "
+            "The HuffPost mapping drops most categories to match the four AG News topics. "
+            f"The time shift covers HuffPost only. {periods}"
+            "HuffPost is the single external source. Results depend on the mapping, sampling, "
+            "date cutoff and perturbation choices. They cannot establish performance on other "
+            "publishers."
+        )
 
     @property
     def same_cohorts(self) -> bool:
@@ -127,21 +153,42 @@ def _validate(row: Row, key: str) -> None:
             raise ValueError("Invalid balanced HuffPost result")
 
 
-def load(root: Path, profile: str, leakage_path: Path | None = None) -> Results | None:
+def latest(root: Path, profile: str, leakage_path: Path | None = None) -> Results | NotRun:
+    """Use the run timestamp, which survives copies and report regeneration."""
+    for folder in sorted(root.glob("robustness-*"), reverse=True):
+        if not re.fullmatch(r"robustness-\d{8}-\d{6}", folder.name):
+            continue
+        saved = load(folder, profile, leakage_path, skip_other_profiles=True)
+        if saved is not None:
+            logging.info("Selected %s robustness results from %s", profile, folder)
+            return saved
+    return NotRun(profile)
+
+
+def load(
+    root: Path, profile: str, leakage_path: Path | None = None, *, skip_other_profiles: bool = False
+) -> Results | None:
     """Refuse mixed profiles or stale files, even when a directory name looks plausible."""
     path = root / "robustness.json"
     if not path.is_file():
         return None
+    sidecar = root / "robustness_manifest.json"
+    metadata = read_json(sidecar) if sidecar.is_file() else None
+    if metadata is not None and metadata.get("profile", profile) != profile:
+        if skip_other_profiles:
+            return None
+        raise ValueError("Robustness sidecar profile differs from the requested profile")
     payload = read_json(path)
-    manifest = payload["manifest"]
+    manifest = payload.get("manifest", {})
+    if skip_other_profiles and manifest.get("profile") != profile:
+        return None
     if (
         profile not in ("smoke", "full")
         or profile != manifest.get("profile")
         or any(row.get("profile") != profile for row in payload["results"])
     ):
         raise ValueError("Cannot mix robustness profiles or attach scores to a different profile")
-    sidecar = root / "robustness_manifest.json"
-    if sidecar.is_file() and read_json(sidecar)["files"][path.name] != digest(path):
+    if metadata is not None and metadata["files"][path.name] != digest(path):
         raise ValueError("Robustness JSON SHA-256 mismatch")
     if manifest.get("confidence", 0.95) != 0.95:
         raise ValueError("Expected 95% bootstrap intervals")
@@ -199,7 +246,7 @@ def score(row: Row, field: str = "macro_f1") -> str:
     return value if std is None else f"{value} ± {std:.5f}"
 
 
-def audit_summary(report: Results) -> str:
+def audit_summary(report: Results, *, subject: str = "Step 2") -> str:
     primary = next(
         (r for r in report.leakage if r["split"] == "union" and r["rule"] == "primary"), None
     )
@@ -208,16 +255,18 @@ def audit_summary(report: Results) -> str:
     mapped = report.external.get("mapped")
     scope = f" among {mapped:,} mapped articles" if mapped is not None else ""
     return (
-        f"Step 2 found {primary['exact']:,} exact and {primary['near']:,} near duplicates"
+        f"{subject} found {primary['exact']:,} exact and {primary['near']:,} near duplicates"
         f"{scope} across AG News training and validation. "
         f"The primary rule excluded {primary['overlap']:,} distinct articles."
     )
 
 
-def card_section(report: Results | None) -> str:
+def card_section(report: Results | NotRun | None) -> str:
     """Keep the card compact. The linked HTML contains every interval and class score."""
     if report is None:
         return ""
+    if isinstance(report, NotRun):
+        return f"{START}\n## Robustness\n\n{report.message}\n{END}"
     lines = [START, "## Robustness", "", f"**{report.warning}**", ""]
     if report.missing:
         lines.extend(["Models not run · " + ", ".join(report.missing) + ".", ""])
@@ -226,18 +275,39 @@ def card_section(report: Results | None) -> str:
     if report.models:
         lines.extend([report.overview, ""])
         if report.leakage:
-            lines.extend([audit_summary(report), ""])
+            lines.extend([audit_summary(report, subject="The leakage audit"), ""])
+        tolerance = report.manifest.get("neural_clean_tolerance")
+        if (
+            report.profile == "full"
+            and report.manifest.get("device") == "cpu"
+            and tolerance is not None
+            and any(
+                bundle.get("training_device") == "cuda"
+                and bundle.get("training_precision") == "bf16"
+                for bundle in report.manifest.get("bundles", [])
+            )
+        ):
+            lines.extend(
+                [
+                    "Robustness clean scores are CPU reproductions. For neural models, they can "
+                    "differ from the stored GPU/BF16 scores in the Test results table by up to "
+                    f"about {tolerance:g}.",
+                    "",
+                ]
+            )
         lines.extend(
             [
-                f"**{report.profile.capitalize()} profile · Macro-F1**. Parentheses show clean minus slice macro-F1.",
+                f"**{report.profile.capitalize()} profile · Macro-F1**. Parentheses show drops "
+                "(clean minus slice). A positive drop means the slice scored lower.",
                 "",
-                "| Model | Clean AG News | First sentence | HuffPost mapped | HuffPost de-duplicated |",
-                "| --- | ---: | ---: | ---: | ---: |",
+                "| Model | Clean AG News | First sentence | 16 tokens | 5% typos | "
+                "HuffPost mapped | HuffPost de-duplicated |",
+                "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
             ]
         )
         for name, group in report.models.items():
             cells = [name, score(group["clean"])]
-            for key in ("headline", *COHORTS):
+            for key in ("headline", "truncate_16", "typos_0.05", *COHORTS):
                 row = group.get(key)
                 cells.append(f"{score(row)} ({row['drop']:+.5f})" if row else "—")
             lines.append("| " + " | ".join(cells) + " |")
@@ -248,11 +318,11 @@ def card_section(report: Results | None) -> str:
                 "",
             ]
         )
-    lines.extend(["### Interpretation and limits", "", LIMITS, END])
+    lines.extend(["### Interpretation and limits", "", report.limits, END])
     return "\n".join(lines)
 
 
-def update_card(path: Path, report: Results) -> str:
+def update_card(path: Path, report: Results | NotRun) -> str:
     """Replace only the marked block when updating an existing model card."""
     text = path.read_text("utf-8") if path.exists() else "# NewsBench model card\n"
     section = card_section(report)

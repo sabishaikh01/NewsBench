@@ -605,15 +605,22 @@ python -m scripts.report full
 python -m pytest tests/test_robustness_report.py
 ```
 
-The robustness section reads scores only from that folder's `robustness.json`.
-The renderer checks all row profiles against the manifest and the target
-profile, and verifies the result hash when a sidecar manifest exists.
+`python -m scripts.report full` updates both `runs/full/report.html` and
+`runs/full/MODEL_CARD.md`. It reads the newest `robustness-YYYYMMDD-HHMMSS`
+folder under `runs/full` with a saved `robustness.json` and a full-profile
+manifest. The timestamp in the folder name determines the order. Newer
+smoke runs are skipped. If there is no matching run, both outputs show
+“not run” in place of the robustness tables. The source folder stays unchanged.
+
+Use `--run-dir` pointing to an individual run to rebuild its own report
+from its local `robustness.json`. The renderer checks all row profiles against
+the manifest and target profile, and verifies the result hash and declared
+profile when a sidecar manifest exists.
 New results include the verified aggregate Step 2 counts. For older files,
 `--leakage-dir` selects the audit directory (default `runs/phase2-step2`).
 Only a matching SHA-256 is accepted. An absent default audit leaves its
 counts unavailable. Missing measurements and synthetic external fixtures
-never supply scores. Folders without robustness results keep their regular
-benchmark report.
+never supply scores.
 
 Headline-only approximates a title with the first sentence. The HuffPost
 mapping drops most categories and supplies the only external source and

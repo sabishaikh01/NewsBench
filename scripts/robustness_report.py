@@ -6,8 +6,8 @@ from html import escape
 
 from src.evaluation.robustness_report import (
     COHORTS,
-    LIMITS,
     TOPICS,
+    NotRun,
     Results,
     Row,
     audit_summary,
@@ -243,9 +243,12 @@ def _intervals(report: Results) -> str:
     {"".join(sections)}"""
 
 
-def section(report: Results | None) -> str:
+def section(report: Results | NotRun | None) -> str:
     if report is None:
         return ""
+    if isinstance(report, NotRun):
+        return f"""<section id="robustness" aria-labelledby="rb-title">
+        <h2 id="rb-title">Robustness</h2><p>{escape(report.message)}</p></section>"""
     missing = ""
     if report.missing:
         missing = f'<p class="rb-missing"><strong>Models not run</strong> · {escape(", ".join(report.missing))}</p>'
@@ -267,4 +270,4 @@ def section(report: Results | None) -> str:
     <div class="rb-kicker">Cross-dataset evaluation &nbsp; / &nbsp; {report.profile} profile</div>
     <h2 id="rb-title">Robustness</h2>
     <p class="rb-notice">{escape(report.warning)}</p>{missing}{content}
-    <div class="rb-note"><h3>Interpretation and limits</h3><p>{escape(LIMITS)}</p></div></section>"""
+    <div class="rb-note"><h3>Interpretation and limits</h3><p>{escape(report.limits)}</p></div></section>"""

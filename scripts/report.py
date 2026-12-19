@@ -23,6 +23,7 @@ from src.evaluation.pareto import read_rows as rows
 from src.utils.config import read_json
 
 ROOT = Path(__file__).resolve().parents[1]
+RobustnessReport = robustness.Results | robustness.NotRun
 NAMES = {
     "baseline": "TF-IDF + logistic regression",
     "cnn": "Text CNN",
@@ -284,7 +285,7 @@ def single_results(root: Path) -> list[Row]:
     return complete(records, profile)
 
 
-def render(root: Path, *, saved: robustness.Results | None = None) -> str:
+def render(root: Path, *, saved: RobustnessReport | None = None) -> str:
     records = single_results(root)
     profile = records[0]["profile"]
     if saved is None:
@@ -374,7 +375,7 @@ def _seed_row(row: Row) -> list[str]:
 
 
 def write_multiseed(
-    root: Path, manifest: dict[str, Any], *, saved: robustness.Results | None = None
+    root: Path, manifest: dict[str, Any], *, saved: RobustnessReport | None = None
 ) -> None:
     """Publish matching HTML and Markdown from the validation-ranked results."""
     profile = "smoke" if manifest["smoke"] else "full"
@@ -477,10 +478,14 @@ def write_multiseed(
 
 
 def write_robustness(
-    root: Path, profile: str, leakage_path: Path | None = None
+    root: Path, profile: str, leakage_path: Path | None = None, *, discover: bool = False
 ) -> tuple[Path, Path]:
     """Refresh a completed benchmark or publish a standalone evaluation directory."""
-    saved = robustness.load(root, profile, leakage_path)
+    saved = (
+        robustness.latest(root, profile, leakage_path)
+        if discover
+        else robustness.load(root, profile, leakage_path)
+    )
     if saved is None:
         raise FileNotFoundError(root / "robustness.json")
     html, card = root / "report.html", root / "MODEL_CARD.md"
@@ -515,9 +520,11 @@ def main() -> None:
     args = parser.parse_args()
     root = args.run_dir or ROOT / "runs" / args.profile
     logging.basicConfig(level=logging.INFO)
-    if (root / "robustness.json").is_file():
+    direct = (root / "robustness.json").is_file()
+    discover = args.profile == "full" and (args.run_dir is None or not direct)
+    if discover or direct:
         audit = args.leakage_dir / "leakage.json" if args.leakage_dir else None
-        page, card = write_robustness(root, args.profile, audit)
+        page, card = write_robustness(root, args.profile, audit, discover=discover)
         logging.info("Updated %s and %s", page, card)
         return
     output = root / "report.html"

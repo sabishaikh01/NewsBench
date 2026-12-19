@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import re
+import sys
 from html import unescape
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from scripts import report
 from scripts.report import write_robustness
 from src.utils.config import digest, read_json, save_json
 
@@ -252,6 +254,44 @@ def test_model_card_refresh_preserves_unrelated_prose(tmp_path: Path) -> None:
     assert second.count("Interpretation and limits") == 1
 
 
+def test_card_drop_columns_and_cpu_note_are_markdown_only(tmp_path: Path) -> None:
+    audit = _snapshot(tmp_path, "full")
+    path = tmp_path / "robustness.json"
+    data = read_json(path)
+    data["manifest"].update(
+        device="cpu",
+        neural_clean_tolerance=0.0005,
+        bundles=[dict(model="bert", training_device="cuda", training_precision="bf16")],
+    )
+    headline = data["results"][1]
+    data["results"].extend(
+        [
+            {**headline, "slice": "truncate_16", "macro_f1": 0.69, "drop": 0.12},
+            {**headline, "slice": "typos_0.05", "macro_f1": 0.82, "drop": -0.01, "ci_low": -0.03},
+        ]
+    )
+    save_json(path, data)
+    html, card = _render(tmp_path, "full", audit)
+    assert "Step 2 found" in html and "Step 2 found" not in card
+    assert "The leakage audit found 18 exact and 20 near duplicates" in card
+    assert "Parentheses show drops (clean minus slice)" in card
+    assert "A positive drop means the slice scored lower" in card
+    assert "| First sentence | 16 tokens | 5% typos | HuffPost mapped |" in card
+    assert (
+        "| baseline | 0.81000 | 0.71000 (+0.10000) | 0.69000 (+0.12000) | "
+        "0.82000 (-0.01000) | 0.61000 (+0.20000) | 0.64000 (+0.17000) |" in card
+    )
+    assert "CPU reproductions" in card and "CPU reproductions" not in html
+    assert "GPU/BF16 scores in the Test results table by up to about 0.0005" in card
+
+    data["manifest"]["device"] = "cuda"
+    data["results"] = data["results"][:-2]
+    save_json(path, data)
+    _, other = _render(tmp_path, "full", audit)
+    assert "CPU reproductions" not in other
+    assert "| 0.71000 (+0.10000) | — | — | 0.61000 (+0.20000) |" in other
+
+
 def test_offline_copy_keeps_periods_and_audit_without_side_files(tmp_path: Path) -> None:
     audit = _snapshot(tmp_path)
     path = tmp_path / "robustness.json"
@@ -294,3 +334,121 @@ def test_inconsistent_drop_rejected(tmp_path: Path) -> None:
     save_json(path, payload)
     with pytest.raises(ValueError, match="drop"):
         write_robustness(tmp_path, "smoke", audit)
+
+
+@pytest.fixture
+def full_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Exercise the CLI and the main comparison page using saved files only."""
+    monkeypatch.setattr(report, "ROOT", tmp_path)
+    monkeypatch.setattr(sys, "argv", ["scripts.report", "full"])
+    root = tmp_path / "runs" / "full"
+    folder = root / "models" / "baseline"
+    save_json(
+        folder / "config.json",
+        dict(seed=42, eval=dict(target=0.9), data=dict(train_limit=0, val_limit=0, test_limit=0)),
+    )
+    (root / "results.csv").write_text(
+        "model,profile,val_macro_f1,macro_f1,accuracy,params,trainable_params,train_seconds,"
+        "latency_ms,raw_ece,ece,temperature\nbaseline,full,0.8,0.81,0.82,10,10,1,2,0.06,0.04,1\n",
+        encoding="utf8",
+    )
+    (root / "baseline_cv.csv").write_text("macro_f1\n0.8\n", encoding="utf8")
+    (folder / "classes.csv").write_text(
+        "topic,support,precision,recall,f1-score\nWorld,32,0.8,0.8,0.8\n", encoding="utf8"
+    )
+    (folder / "confusion.csv").write_text("true,World,Sports\nWorld,25,7\n", encoding="utf8")
+    (folder / "diagnostics.png").write_bytes(b"fixture")
+    (root / "MODEL_CARD.md").write_text("# Saved training notes\n", encoding="utf8")
+    return root
+
+
+def _saved_run(folder: Path, profile: str, headline: float) -> None:
+    audit = _snapshot(folder, profile)
+    path = folder / "robustness.json"
+    data = read_json(path)
+    data["results"][1].update(macro_f1=headline, drop=0.81 - headline)
+    data["manifest"]["external"].update(
+        leakage_counts=read_json(audit)["counts"],
+        views={"huffpost_full_earlier": {"n": 64}, "huffpost_full_later": {"n": 8}},
+    )
+    missing = data["results"].pop()
+    for name in ("distilbert", "deberta", "embed_lr", "llm_zero", "llm_few"):
+        data["results"].append({**missing, "model": name, "macro_f1": 0.98765})
+    save_json(path, data)
+    save_json(
+        folder / "robustness_manifest.json",
+        {**data["manifest"], "files": {path.name: digest(path)}},
+    )
+
+
+def _main_outputs(root: Path) -> tuple[str, str]:
+    report.main()
+    html = (root / "report.html").read_text("utf8")
+    card = (root / "MODEL_CARD.md").read_text("utf8")
+    assert "Model comparison" in html and "Topic errors and calibration" in html
+    assert card.startswith("# Saved training notes")
+    assert html.count('<section id="robustness"') == card.count("## Robustness") == 1
+    return html.split('<section id="robustness"', 1)[1].split("</section>", 1)[0], card
+
+
+def test_main_outputs_use_newest_full_run_only(full_report: Path) -> None:
+    chosen = full_report / "robustness-20261219-142251"
+    _saved_run(chosen, "full", 0.71234)
+    _saved_run(full_report / "robustness-20261221-120000", "smoke", 0.76543)
+    _saved_run(full_report / "robustness-20261218-235959", "full", 0.65432)
+    (full_report / "robustness-20261222-120000").mkdir()
+    outputs = _main_outputs(full_report)
+    assert outputs == _main_outputs(full_report)
+    assert not (chosen / "report.html").exists() and not (chosen / "MODEL_CARD.md").exists()
+    for text in outputs:
+        assert "HuffPost" in text and "Interpretation and limits" in text
+        assert "first sentence" in text and "drops most categories" in text
+        assert "HuffPost only" in text and "8 articles compared with 64 earlier" in text
+        assert "0.71234" in text and "0.65432" not in text and "0.76543" not in text
+        assert "smoke" not in text.lower()
+        assert "Models not run" in text and "0.98765" not in text
+        for name in ("distilbert", "deberta", "embed_lr", "llm_zero", "llm_few"):
+            assert text.count(name) == 1
+
+
+def test_discovery_checks_embedded_profile_without_sidecar(full_report: Path) -> None:
+    for stamp, profile, headline in [
+        ("20261219-142251", "full", 0.71234),
+        ("20261221-120000", "smoke", 0.76543),
+    ]:
+        folder = full_report / f"robustness-{stamp}"
+        _saved_run(folder, profile, headline)
+        (folder / "robustness_manifest.json").unlink()
+    for text in _main_outputs(full_report):
+        assert "0.71234" in text and "0.76543" not in text
+
+
+@pytest.mark.parametrize("smoke_only", [False, True])
+def test_missing_full_run_replaces_stale_summary(full_report: Path, smoke_only: bool) -> None:
+    if smoke_only:
+        _saved_run(full_report / "robustness-20261221-120000", "smoke", 0.76543)
+    card = full_report / "MODEL_CARD.md"
+    card.write_text(
+        card.read_text("utf8") + "\n<!-- NewsBench robustness start -->\n"
+        "## Robustness\nStale score\n<!-- NewsBench robustness end -->\n",
+        encoding="utf8",
+    )
+    for text in _main_outputs(full_report):
+        assert "not run" in text and "full profile" in text
+        assert "Stale score" not in text and "0.76543" not in text
+        assert "<table" not in text and "| Model |" not in text
+
+
+def test_sidecar_profile_and_checksum_guard_main_outputs(full_report: Path) -> None:
+    folder = full_report / "robustness-20261219-142251"
+    _saved_run(folder, "full", 0.71234)
+    path = folder / "robustness_manifest.json"
+    manifest = read_json(path)
+    save_json(path, {**manifest, "profile": "smoke"})
+    for text in _main_outputs(full_report):
+        assert "not run" in text and "0.71234" not in text
+    save_json(path, manifest)
+    result = folder / "robustness.json"
+    result.write_bytes(result.read_bytes() + b"\n")
+    with pytest.raises(ValueError, match="SHA-256"):
+        report.main()
