@@ -122,8 +122,9 @@ The target is test macro F1 above 0.900. Models above target include baseline, c
 
 Training time is in seconds. Inference latency is in milliseconds on the run hardware.
 Compare timings only when hardware, batching and preprocessing match.
-See [all measures](results.csv) for weighted F1, macro precision and recall, MCC,
-one-vs-rest ROC AUC, negative log likelihood and the multiclass Brier score.
+See [all measures from the original run](../full-original-5models/results.csv)
+for weighted F1, macro precision and recall, MCC, one-vs-rest ROC AUC,
+negative log likelihood and the multiclass Brier score.
 
 - [baseline diagnostics](models/baseline/diagnostics.png) · [per-class report](models/baseline/classes.csv) · [error counts](models/baseline/error_pairs.csv)
 - [cnn diagnostics](models/cnn/diagnostics.png) · [per-class report](models/cnn/classes.csv) · [error counts](models/cnn/error_pairs.csv)

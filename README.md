@@ -783,10 +783,9 @@ represents total parameters including frozen weights. A ring marks a model
 when no other point improves a measure without worsening another. The table
 under the chart gives exact counts and the same comparison in text.
 
-The linked report covers the original five models at seed 42. In the
-[expanded benchmark](#3-seed-results), eight models have measurements and
-only the two LLM variants are marked `not run`. Its local `report.html` shows
-the six neural models with vertical bars of ±1 sample standard deviation
+The linked report covers the [expanded benchmark](#3-seed-results). Eight
+models have measurements and only the two LLM variants are marked `not run`.
+The six neural models have vertical bars of ±1 sample standard deviation
 across training seeds. TF-IDF and `embed_lr` are marked `single-run`.
 Paired bootstrap intervals describe test-set sampling separately.
 
@@ -847,13 +846,15 @@ the median for one run or the mean of the three run medians. DistilBERT took
 about **53 ms per article** and TF-IDF took **1.4 ms**. Timings depend on the
 hardware and article length.
 
-The full run used `runs/expanded-20261219-204419/results.csv` and the
-`robustness.csv` and `robustness.json` files in its `robustness-20261220-010327/` subfolder.
+The [expanded scores](reports/full/results.csv) come from
+`runs/expanded-20261219-204419/results.csv`. The
+[robustness report](reports/full/report.html#robustness) uses `robustness.csv`
+and `robustness.json` from the same run’s `robustness-20261220-010327/` folder.
 
 <details>
 <summary>Original five-model benchmark (seed 42)</summary>
 
-The [original scores](reports/full/results.csv) and [offline report](reports/full/report.html)
+The [original scores](reports/full-original-5models/results.csv) and [offline report](reports/full-original-5models/report.html)
 include training times, calibration and error analyses for that run.
 
 Seed 42, **107,828 training**, **11,981 validation** and **7,600 official test** articles. The data pipeline removed 11 overlapping training articles, 46 rows with conflicting labels and 134 other duplicates. It compares case-folded normalized text after Unicode, HTML and whitespace cleanup. Paraphrases can still cross partitions.

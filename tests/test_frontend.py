@@ -45,7 +45,9 @@ def test_report_and_api() -> None:
         report = client.get("/report")
         assert report.status_code == 200
         assert report.headers["content-type"].startswith("text/html")
-        assert "NewsBench model comparison" in report.text
+        assert report.content == (ROOT / "reports/full/report.html").read_bytes()
+        assert 'id="pareto"' in report.text
+        assert 'id="robustness"' in report.text
         assert client.get("/docs").status_code == 200
         assert set(client.get("/openapi.json").json()["paths"]) == {"/health", "/predict", "/batch"}
         assert client.get("/health").json()["status"] == "ok"
