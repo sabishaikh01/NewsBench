@@ -733,10 +733,16 @@ in `configs/default.yaml` to preserve training resume hashes. The CLI accepts
 
 ### Caching shifted probabilities
 
-The original robustness results contain aggregate scores. To collect the
-per-article inputs separately, run `python -m scripts.cache_conformal` once
-on the full-run CUDA machine. This explicit command runs inference. The
-ordinary `conformal` command only reads files and can reuse the cache on CPU.
+The probability cache is **gitignored** under the expanded run folder.
+To regenerate it on the full-run CUDA machine, run `scripts/cache_conformal.py`
+as a module from the repository root, then evaluate the saved probabilities.
+
+```bash
+python -m scripts.cache_conformal
+python -m src.cli conformal --model all
+```
+
+Only the first command runs inference. The second can reuse the cache on CPU.
 Smoke mode skips the full-profile cache.
 
 The replay checks the Step 3 input hashes in
@@ -774,14 +780,68 @@ Business, Sci/Tech order and a Boolean `needs_review` flag for each row.
 There is no forced top label. Even a confident prediction can yield an empty
 set under inclusive APS if the largest probability exceeds the threshold.
 
-**Coverage limits.** For a fixed scoring rule independent of the calibration
-sample, exchangeable calibration and future scores give marginal coverage of
-at least 1 − alpha. This guarantee does not apply separately to each class.
-Here validation already informed model selection and temperature scaling.
-The second half is held out only from the conformal threshold calculation.
-Both comparisons therefore measure empirical coverage. A fresh calibration
-sample independent of those earlier decisions would be needed to invoke
-the usual guarantee.
+### Coverage and review rates
+
+Each cell shows **coverage % / review %**. Coverage counts sets containing
+the true class. Review counts empty sets and sets with more than one class
+(`max_set_size=1`). The target was 90% coverage (`alpha=0.1`).
+
+**Coverage is measured here.** The usual marginal coverage guarantee requires
+a scoring rule fixed independently of calibration and exchangeable calibration
+and future scores. This run reused validation for temperature scaling and
+model selection, so the guarantee does not apply. There is also no separate
+guarantee for each class or for a new source such as HuffPost.
+
+The tables use `calibration=full` from `conformal.csv` and `conformal.json`
+in `runs/expanded-20261219-204419/conformal-20261220-163231-855990/`.
+The six neural models show means over seeds 42, 43 and 44. TF-IDF and
+`embed_lr` each ran once. Clean and the three perturbations use the same
+7,600 AG News test articles. HuffPost uses all 18,677 mapped articles.
+
+#### LAC
+
+| Model | Clean | HuffPost | First sentence | 16 tokens | 5% typos |
+|---|---:|---:|---:|---:|---:|
+| TF-IDF | 89.57 / 4.75 | 59.87 / 24.84 | 87.05 / 6.93 | 83.62 / 9.22 | 87.42 / 6.05 |
+| Text CNN | 89.58 / 3.16 | 60.98 / 17.09 | 87.43 / 4.31 | 79.41 / 7.82 | 83.36 / 8.00 |
+| BERT | 89.98 / 3.05 | 69.92 / 9.51 | 88.01 / 3.71 | 81.15 / 6.07 | 87.12 / 4.63 |
+| LoRA BERT | 89.94 / 4.14 | 69.17 / 12.67 | 87.26 / 5.23 | 77.45 / 9.69 | 87.63 / 5.02 |
+| Student | 89.49 / 2.07 | 64.02 / 8.69 | 88.00 / 2.37 | 82.37 / 3.33 | 85.25 / 4.64 |
+| DistilBERT | 89.97 / 5.99 | 69.14 / 19.64 | 87.79 / 7.12 | 80.08 / 11.19 | 87.94 / 7.00 |
+| DeBERTa | 90.25 / 5.16 | 66.61 / 18.06 | 87.38 / 6.92 | 78.84 / 11.29 | 88.26 / 5.96 |
+| `embed_lr` | 89.64 / 2.51 | 78.80 / 4.74 | 88.37 / 2.46 | 83.37 / 3.26 | 88.13 / 2.66 |
+
+With LAC, only empty sets triggered review for six models across all five
+views. The student and `embed_lr` also produced multi-class sets on
+0.44%–0.73% and 1.21%–2.16% of articles, respectively.
+
+#### Deterministic APS
+
+| Model | Clean | HuffPost | First sentence | 16 tokens | 5% typos |
+|---|---:|---:|---:|---:|---:|
+| TF-IDF | 89.66 / 85.16 | 95.94 / 98.29 | 90.64 / 86.87 | 95.00 / 93.26 | 92.76 / 89.22 |
+| Text CNN | 89.77 / 84.08 | 92.99 / 97.29 | 89.55 / 84.65 | 92.21 / 90.14 | 97.63 / 95.30 |
+| BERT | 89.50 / 33.96 | 88.34 / 59.77 | 89.29 / 36.21 | 90.43 / 49.51 | 91.73 / 38.07 |
+| LoRA BERT | 89.39 / 70.14 | 94.07 / 90.30 | 90.19 / 72.37 | 95.00 / 88.88 | 90.95 / 73.04 |
+| Student | 89.73 / 80.32 | 92.47 / 95.04 | 89.12 / 80.28 | 87.32 / 79.67 | 98.01 / 94.98 |
+| DistilBERT | 89.78 / 70.86 | 96.40 / 91.73 | 90.36 / 71.72 | 94.08 / 81.42 | 88.67 / 75.00 |
+| DeBERTa | 89.71 / 63.96 | 96.36 / 90.29 | 90.38 / 66.46 | 94.96 / 84.42 | 88.06 / 68.26 |
+| `embed_lr` | 90.41 / 74.75 | 91.34 / 85.31 | 91.45 / 76.16 | 91.43 / 80.34 | 88.53 / 76.87 |
+
+Deterministic APS produced larger sets. On HuffPost, DistilBERT averaged
+2.43 labels per article. Its coverage reached 96.40%, while 91.73% of
+articles needed review. Multi-class sets accounted for 90.51% of all
+articles and empty sets for 1.22%.
+
+### 20-split validation check
+
+Each stratified split used 5,990 validation articles to set the threshold
+and 5,991 to check it. The held-out half was excluded only from threshold
+fitting. Across the 16 model and method combinations, mean held-out
+coverage was close to 90% (89.81%–90.24%). Mean clean-test coverage ranged
+from 89.35% to 90.46%. Rounded to one decimal place, 15 of the 16 test
+means fell between 89.5% and 90.5%. LoRA BERT with APS was the exception
+at 89.35%.
 
 ### Outputs
 
