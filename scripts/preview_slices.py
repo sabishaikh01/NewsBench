@@ -43,6 +43,15 @@ def _official(cfg: DictConfig) -> tuple[pd.DataFrame, str, str]:
     return frame, digest(path), sha
 
 
+def input_sha256(outputs: list[Cut]) -> str:
+    """Hash ordered model inputs, including encoder IDs and masks instead of previews."""
+    checksum = hashlib.sha256()
+    for output in outputs:
+        inputs = [output.input_ids, output.attention_mask] if output.input_ids else output.text
+        checksum.update(json.dumps(inputs, ensure_ascii=False).encode() + b"\n")
+    return checksum.hexdigest()
+
+
 def _inspect(
     frame: pd.DataFrame, cfg: DictConfig
 ) -> tuple[dict[str, Record], dict[str, list[Record]]]:
@@ -54,18 +63,12 @@ def _inspect(
     examples: dict[str, list[Record]] = {}
 
     def capture(name: str, title: str, outputs: list[Cut], **extra: Any) -> None:
-        checksum = hashlib.sha256()
-        changed = []
-        for i, output in enumerate(outputs):
-            inputs = [output.input_ids, output.attention_mask] if output.input_ids else output.text
-            checksum.update(json.dumps(inputs, ensure_ascii=False).encode() + b"\n")
-            if output.changed:
-                changed.append(i)
+        changed = [i for i, output in enumerate(outputs) if output.changed]
         summaries[name] = dict(
             title=title,
             rows=len(outputs),
             changed=len(changed),
-            sha256=checksum.hexdigest(),
+            sha256=input_sha256(outputs),
             **extra,
         )
         # Prefer changed rows and reuse the same example order across levels.
