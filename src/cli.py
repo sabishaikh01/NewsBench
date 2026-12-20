@@ -24,6 +24,7 @@ def parser() -> argparse.ArgumentParser:
             "multiseed",
             "evaluate",
             "robustness",
+            "conformal",
             "explain",
             "tune",
             "export",
@@ -115,6 +116,16 @@ def main() -> None:
     for name in ("accelerate", "alembic", "httpx", "httpcore", "matplotlib", "datasets"):
         logging.getLogger(name).setLevel(logging.WARNING)
     smoke = args.command == "smoke" or args.smoke
+    if args.command == "conformal":
+        # A null output selects a fresh child of the expanded run, never the training output.
+        from src.evaluation.conformal_run import run as conformal_run
+
+        options = [
+            f"robustness.{item}" if item.startswith("conformal.") else item
+            for item in args.overrides
+        ]
+        conformal_run(config(smoke, ["output=null", *options]), model=args.model, smoke=smoke)
+        return
     if args.command == "robustness":
         # Never enter prepare(), training, calibration, or cross-validation for this command.
         from src.evaluation.robustness import run
@@ -133,7 +144,7 @@ def main() -> None:
         run_suite(args)
         return
     if args.model == "neural":
-        raise ValueError("--model neural is only available for multiseed and robustness")
+        raise ValueError("--model neural is only available for multiseed, robustness and conformal")
     cfg = config(smoke, args.overrides)
     command = args.command
     root = Path(cfg.output)

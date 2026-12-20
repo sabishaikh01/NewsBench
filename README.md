@@ -83,6 +83,7 @@ After the training setup use `.\.venv\Scripts\python.exe` on Windows or `.venv/b
 | Resume training from the latest complete epoch | `python -m src.cli train --model lora --resume` |
 | Run the Optuna CNN search | `python -m src.cli tune --set tune.trials=15` |
 | Score stored predictions, including cross-validation | `python -m src.cli evaluate` |
+| Evaluate prediction sets from saved expanded-run outputs | `python -m src.cli conformal --model all` |
 | Visualize fine-tuned BERT attention | `python -m src.cli explain` |
 | Export and benchmark trained models | `python -m src.cli export` |
 | Check drift against the official test set | `python -m src.cli monitor` |
@@ -698,6 +699,119 @@ Headline-only approximates a title with the first sentence. The HuffPost
 mapping drops most categories and supplies the only external source and
 the only publication-period comparison. These choices limit the scope of
 the measurements. Smoke scores are for checking the pipeline.
+
+## Split conformal prediction
+
+The offline `conformal` command reads the expanded run named in
+`runs/last_expanded_path.txt`. Smoke mode uses `runs/last_expanded_smoke_path.txt`
+and requires an existing expanded smoke run. The CLI never prepares a split,
+loads weights, runs inference or refits temperatures. It checks the saved
+classifier identities, completion checksums, ordered validation and test views,
+and validation calibration files. Missing inputs stop the command.
+
+```bash
+python -m src.cli conformal --smoke
+python -m src.cli conformal --model all
+python -m src.cli conformal --model distilbert --set conformal.alpha=0.05
+python -m src.cli conformal --model baseline --set conformal.max_set_size=2 --set conformal.split_validation=false
+python -m pytest tests/test_conformal.py tests/test_conformal_run.py tests/test_conformal_cache.py tests/test_conformal_repeat.py
+```
+
+Select any of the eight fitted model IDs, `neural` for the six repeated
+models, or `all` (default). The settings live under `robustness.conformal`
+in `configs/default.yaml` to preserve training resume hashes. The CLI accepts
+`--set conformal.<key>=<value>` as shorthand.
+
+| Key | Default | Meaning |
+|---|---:|---|
+| `alpha` | 0.1 | Target marginal coverage is 1 − alpha. Alpha must be strictly between 0 and 1. |
+| `max_set_size` | 1 | Flag empty sets and sets larger than this limit (1–4) for review. |
+| `split_validation` | true | Also fit on one stratified half of validation and check on the other half and on test. |
+| `split_seed` | 1729 | First validation split seed. Every model uses the same splits. |
+| `repeats` | 20 | Number of splits using consecutive seeds from `split_seed` (1729 through 1748 by default). |
+| `use_cache` | true | Include verified shifted views from the latest completed probability cache in the selected full run. |
+
+### Caching shifted probabilities
+
+The original robustness results contain aggregate scores. To collect the
+per-article inputs separately, run `python -m scripts.cache_conformal` once
+on the full-run CUDA machine. This explicit command runs inference. The
+ordinary `conformal` command only reads files and can reuse the cache on CPU.
+Smoke mode skips the full-profile cache.
+
+The replay checks the Step 3 input hashes in
+`runs/phase2-step3/slices_manifest.json` for first sentences, seeded 5% typos
+and 16-token truncation. The encoder hashes cover token IDs and masks.
+It verifies the mapped HuffPost text, labels and ordered IDs against the
+latest full robustness run. All 20 original clean-test macro-F1 scores must
+reproduce within an absolute 0.000001 before shifted inference starts.
+TF-IDF uses CPU. The other fitted models use CUDA with the original batch
+size, precision and saved validation temperatures.
+
+Only `huffpost_full`, `headline`, `truncate_16` and `typos_0.05` are cached.
+Each archive in `conformal-cache-<timestamp>/` contains only `probabilities`,
+`labels` and `ids`. AG News IDs are zero-based positions in the verified test
+order. HuffPost retains its source IDs. The completion manifest records each
+file’s SHA-256 after the slice scores reproduce. The conformal manifest
+includes these hashes and the clean checks. No article text is exported.
+Missing caches leave the four views explicitly skipped. A mismatched cache
+stops evaluation.
+
+### Reading the prediction sets
+
+For each model and seed, the command reconstructs calibrated probabilities
+as `softmax(logits / temperature)` from `predictions.npz` and `calibration.json`.
+LAC scores a candidate class as one minus its probability. Deterministic APS
+sorts classes by decreasing probability, breaks ties by class index and sums
+the probabilities through the candidate, including its own. Randomization is off.
+
+With *n* validation examples, the threshold is the *k*th smallest true-label
+score, where `k = ceil((n + 1) * (1 - alpha))`. This uses the empirical
+quantile at `k / n` without interpolation. If `k = n + 1`, the threshold
+is 1 and all classes qualify. A set includes every class at or below the
+threshold. `predict_sets` returns the membership mask in World, Sports,
+Business, Sci/Tech order and a Boolean `needs_review` flag for each row.
+There is no forced top label. Even a confident prediction can yield an empty
+set under inclusive APS if the largest probability exceeds the threshold.
+
+**Coverage limits.** For a fixed scoring rule independent of the calibration
+sample, exchangeable calibration and future scores give marginal coverage of
+at least 1 − alpha. This guarantee does not apply separately to each class.
+Here validation already informed model selection and temperature scaling.
+The second half is held out only from the conformal threshold calculation.
+Both comparisons therefore measure empirical coverage. A fresh calibration
+sample independent of those earlier decisions would be needed to invoke
+the usual guarantee.
+
+### Outputs
+
+Each command creates a fresh `conformal-<timestamp>/` folder under its expanded
+run. Use `--set output=<new-folder>` to choose another empty location.
+The command writes `conformal.csv`, `conformal.json`, `conformal_manifest.json`
+and a local MLflow database. The manifest records input and output checksums,
+temperatures, model versions, training seeds and validation subset fingerprints.
+
+- In `conformal.csv`, `calibration=full` uses all validation rows. Each
+  threshold applies unchanged to the clean test and every available shifted
+  view. The `half` rows use the first stratified split, including a
+  `val_check` row for the held-out half. For odd counts it gets the extra row.
+- Coverage is the fraction of sets containing the true class. The CSV also
+  reports mean set size, empty, singleton and multi-class shares, review
+  rate (`empty_rate + multi_rate` at the default limit), top-1 accuracy on
+  unflagged articles and coverage within each true class. Undefined values
+  are blank in CSV and null in JSON.
+- The six neural models use separate thresholds for seeds 42, 43 and 44.
+  CSV columns give means and sample standard deviations. The JSON `per_seed`
+  entries contain each threshold and its measurements. TF-IDF and `embed_lr`
+  each ran once and have no seed standard deviation.
+- `conformal_splits.csv` summarizes all 20 stratified validation splits.
+  For each method, `val_check_mean` and `test_mean` average coverage over
+  training seeds within a split, then over splits. The `*_split_std` columns
+  measure the sample SD of those split averages. The `*_seed_std` columns
+  measure variation across training seeds after averaging each seed over
+  splits. The JSON `split_study` includes every split and seed. Since the
+  splits overlap and reuse the same test articles, these spreads measure
+  sensitivity to the partition and are not confidence intervals.
 
 ## Multi-seed comparison
 

@@ -11,6 +11,14 @@ data:
   val_limit: 0
   test_limit: 0
 robustness:
+  # Read-only split conformal evaluation of the saved expanded run, independent of training.
+  conformal:
+    alpha: 0.1  # Target marginal coverage 1 - alpha, strictly between 0 and 1.
+    max_set_size: 1  # Review empty sets and sets larger than this (1 to 4).
+    split_validation: true  # Also run stratified 50/50 validation checks.
+    split_seed: 1729  # First stratified split seed. No change to AG News partitions.
+    repeats: 20  # Use split_seed + i for each shared stratified validation split.
+    use_cache: true  # Read a verified full-profile slice cache when present. Never triggers inference.
   # Read-only evaluation of existing training artifacts. CLI alias: --set device=cuda.
   device: cpu  # cpu or cuda. The TF-IDF pipeline always runs on CPU.
   batch_size: 16  # Articles per inference batch. Independent of training batch size.

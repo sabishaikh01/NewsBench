@@ -35,15 +35,19 @@ class Scorer:
     batch_size: int
 
     @torch.inference_mode()
-    def predict(self, texts: list[str], limit: int | None = None) -> Ints:
-        result = np.empty(len(texts), dtype=np.int64)
+    def probabilities(self, texts: list[str], limit: int | None = None) -> Floats:
+        """Keep the calibrated distribution in the original article order."""
+        result = np.empty((len(texts), K), dtype=np.float64)
         for start in range(0, len(texts), self.batch_size):
             batch = texts[start : start + self.batch_size]
             scaled = self.logits(batch, limit) / self.temperature
             if scaled.shape != (len(batch), K) or not np.isfinite(scaled).all():
                 raise ValueError("Invalid calibrated logits in robustness evaluation")
-            result[start : start + len(batch)] = softmax(scaled, axis=1).argmax(axis=1)
+            result[start : start + len(batch)] = softmax(scaled, axis=1)
         return result
+
+    def predict(self, texts: list[str], limit: int | None = None) -> Ints:
+        return self.probabilities(texts, limit).argmax(axis=1).astype(np.int64)
 
 
 def _linear(name: str, weights: Path, cfg: DictConfig, device: str, batch_size: int) -> Logits:
