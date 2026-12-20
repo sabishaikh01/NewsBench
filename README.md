@@ -1,12 +1,18 @@
 # NewsBench
 
 NewsBench classifies English articles as **World, Sports, Business or Sci/Tech** and serves a calibrated ONNX classifier through FastAPI.
-**Five models have full-run results** on [AG News](https://huggingface.co/datasets/fancyzhx/ag_news) — TF-IDF with logistic regression, Text CNN, fine-tuned BERT, LoRA BERT and the distilled student.
-LoRA for DistilBERT and DeBERTa-v3-small, MiniLM embeddings with logistic regression, and zero-shot and few-shot Qwen prompting are implemented but have no full-run results yet.
+**Eight models have full-run results** on [AG News](https://huggingface.co/datasets/fancyzhx/ag_news).
+They are TF-IDF with logistic regression, Text CNN, fine-tuned BERT, LoRA BERT,
+the distilled student, DistilBERT and DeBERTa-v3-small with LoRA, and MiniLM
+with logistic regression (`embed_lr`). The zero-shot and few-shot Qwen baselines
+(`llm_zero`, `llm_few`) are implemented but have not run on the full profile.
 
 ![NewsBench showing the topic prediction and confidence for a sample technology headline](docs/classifier.png)
 
-**Measured result** — TF-IDF with logistic regression reached **0.92210 test macro-F1** against a target above 0.90. [Read the model card](reports/full/MODEL_CARD.md), [compare the scores](reports/full/results.csv) or [download the interactive report](reports/full/report.html). Open the HTML file locally to inspect each model's error patterns and calibration.
+DistilBERT averaged **0.9338 macro-F1 on AG News** and **0.7967 on HuffPost**.
+The TF-IDF classifier served by the app scored 0.9221 and 0.7132 respectively.
+See the [3-seed results](#3-seed-results), [robustness comparison](#robustness)
+and [model card](reports/full/MODEL_CARD.md).
 
 ## Start here
 
@@ -538,6 +544,25 @@ panels compare separate articles in the same class. Later-period estimates
 will have more sampling uncertainty, and editorial changes can also affect
 the comparison. No publication date is inferred for AG News.
 
+**How many articles changed?**
+
+Keeping only the first sentence changed **1,958 of 7,600** AG News test
+articles. Typos affected **7,583** articles at 1% and **7,600** at both
+3% and 5%. The rates apply to eligible letters within each article.
+
+The table shows how many of the 7,600 articles each token budget shortened.
+The saved `runs/phase2-step3/slices_manifest.json` includes tokenizer checks
+even for models without full-run scores. A changed input can still produce
+the same prediction.
+
+| Tokenizer and models | 16 tokens | 32 tokens | 64 tokens |
+|---|---:|---:|---:|
+| Words (TF-IDF) | 7,550 | 5,233 | 119 |
+| BERT WordPiece (CNN, BERT, LoRA BERT, student, DistilBERT) | 7,600 | 7,112 | 1,058 |
+| MiniLM WordPiece (embedding baseline) | 7,600 | 7,112 | 1,058 |
+| SentencePiece (DeBERTa) | 7,600 | 7,010 | 802 |
+| Qwen (zero-shot and few-shot, including the article character limit) | 7,600 | 6,996 | 1,024 |
+
 ### Score existing classifiers on shifted data
 
 `python -m src.cli robustness` runs inference only. It dispatches before
@@ -684,7 +709,7 @@ and 521 ms for DeBERTa, with validation batches around 80 and 144 ms. At 2,529
 training and 282 validation batches per model per seed, the estimate is 124 minutes
 for training and validation, with extra time for tokenization, teacher predictions,
 checkpointing, scoring and thermal throttling. Downloads, OOM retries and LLM
-generation can add time. The full three-seed benchmark remains to be measured.
+generation can add time. See the [3-seed results](#3-seed-results) for the completed comparison.
 
 Use a checkout with the original AG News snapshot already prepared under `data/`.
 The suite reads the manifest and verifies the processed Parquet files without
@@ -758,14 +783,12 @@ represents total parameters including frozen weights. A ring marks a model
 when no other point improves a measure without worsening another. The table
 under the chart gives exact counts and the same comparison in text.
 
-The full benchmark has five measured models, all at seed 42. The frontier
-contains the student, CNN and TF-IDF baseline. DistilBERT, DeBERTa, MiniLM
-and both LLM variants have no full-run scores yet. Their rows say `not run`
-and their metrics are blank. A single neural run cannot estimate seed
-variation. The multi-seed report uses mean test macro-F1 with vertical bars
-of ±1 sample standard deviation and the mean of the seeds’ median CPU times.
-Deterministic models are marked `single-run`. Paired bootstrap intervals
-describe a different source of uncertainty and are reported separately.
+The linked report covers the original five models at seed 42. In the
+[expanded benchmark](#3-seed-results), eight models have measurements and
+only the two LLM variants are marked `not run`. Its local `report.html` shows
+the six neural models with vertical bars of ±1 sample standard deviation
+across training seeds. TF-IDF and `embed_lr` are marked `single-run`.
+Paired bootstrap intervals describe test-set sampling separately.
 
 Both profiles use `eval.bench_runs=100` after three warm-ups. The timer
 includes preprocessing and inference on the same first test article within
@@ -794,7 +817,44 @@ validation scores only.
 
 ## Full-run results
 
-The published benchmark below covers the original five models. The table excludes smoke scores and LLM checks.
+### 3-seed results
+
+The six neural models report mean ± sample standard deviation across training
+seeds **42, 43 and 44**. TF-IDF and `embed_lr` ran once at seed 42. All runs
+used the same 7,600 AG News test articles. The two Qwen baselines,
+`llm_zero` and `llm_few`, are implemented but have not run on the full profile.
+
+| Model | Test macro-F1 | Δ vs TF-IDF | 95% CI for Δ | Parameters | CPU ms/article |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| TF-IDF + logistic regression | 0.9221 | Reference | — | 480,004 | 1.42 |
+| Text CNN | 0.9102 ± 0.0028 | -0.0119 | [-0.0162, -0.0081] | 3,023,236 | 0.74 |
+| Fine-tuned BERT | 0.9145 ± 0.0003 | -0.0076 | [-0.0121, -0.0035] | 4,386,436 | 2.11 |
+| LoRA BERT | 0.9212 ± 0.0006 | -0.0009 | [-0.0060, +0.0039] | 28,898,824 | 19.46 |
+| Distilled student | 0.8993 ± 0.0020 | -0.0228 | [-0.0273, -0.0184] | 1,468,452 | 0.37 |
+| DistilBERT with LoRA | 0.9338 ± 0.0016 | +0.0117 | [+0.0070, +0.0166] | 67,845,128 | 53.23 |
+| DeBERTa-v3-small with LoRA | 0.9295 ± 0.0005 | +0.0074 | [+0.0025, +0.0125] | 142,786,568 | 94.07 |
+| MiniLM + logistic regression (`embed_lr`) | 0.8954 | -0.0267 | [-0.0330, -0.0208] | 22,566,916 | 15.78 |
+
+Δ is test macro-F1 minus the TF-IDF score. Each of 2,000 paired bootstrap
+draws (seed 1729) used the same test articles for each model and the baseline.
+The 95% confidence intervals reflect test-set sampling. The ± values measure
+variation across training seeds. DistilBERT and DeBERTa both had positive
+intervals against TF-IDF. LoRA BERT’s interval includes zero.
+
+The CPU benchmark on this laptop measured preprocessing and inference on the
+first test article over 100 repetitions after three warm-ups. Each latency is
+the median for one run or the mean of the three run medians. DistilBERT took
+about **53 ms per article** and TF-IDF took **1.4 ms**. Timings depend on the
+hardware and article length.
+
+The full run used `runs/expanded-20261219-204419/results.csv` and the
+`robustness.csv` and `robustness.json` files in its `robustness-20261220-010327/` subfolder.
+
+<details>
+<summary>Original five-model benchmark (seed 42)</summary>
+
+The [original scores](reports/full/results.csv) and [offline report](reports/full/report.html)
+include training times, calibration and error analyses for that run.
 
 Seed 42, **107,828 training**, **11,981 validation** and **7,600 official test** articles. The data pipeline removed 11 overlapping training articles, 46 rows with conflicting labels and 134 other duplicates. It compares case-folded normalized text after Unicode, HTML and whitespace cleanup. Paraphrases can still cross partitions.
 
@@ -810,70 +870,62 @@ The neural runs used three epochs, BF16, one RTX 4050 Laptop GPU with 6 GB VRAM,
 
 The baseline averaged 0.9206 macro-F1 across five stratified training folds. Its test advantage over LoRA was 0.00031 with a paired 95% bootstrap interval of −0.00522 to +0.00570. The two models were close on this split. LoRA had the lowest calibrated negative log likelihood at 0.22577. The baseline most often confused Business with Sci/Tech, with 257 errors between those two labels.
 
+</details>
+
 ## Robustness
 
-The five trained models were scored without retraining on perturbed AG News test
-articles and on 18,677 HuffPost News Category articles mapped to the four
-topics. The mapping drops most HuffPost categories. A leakage audit found no
-exact or near-duplicate overlap between the mapped HuffPost articles and the
-AG News training or validation data.
+The eight fitted models scored the AG News test articles and 18,677 mapped
+HuffPost articles without retraining. **All 20 model and seed combinations
+reproduced their stored clean macro-F1 exactly.** The six neural models and
+`embed_lr` ran on CUDA. TF-IDF ran on CPU.
+
+Values are macro-F1. The three-seed means use seeds 42, 43 and 44. The two
+single runs use seed 42. The LLM baselines `llm_zero` and `llm_few` were not run.
 
 | Model | Clean | First sentence | 16 tokens | 5% typos | HuffPost |
-|---|---:|---:|---:|---:|---:|
-| TF-IDF + logistic regression | 0.9221 | 0.9078 | 0.8867 | 0.9058 | 0.7132 |
-| Text CNN | 0.9093 | 0.8929 | 0.8251 | 0.8705 | 0.6734 |
-| Fine-tuned BERT | 0.9140 | 0.8961 | 0.8423 | 0.8994 | 0.7524 |
-| LoRA BERT | 0.9217 | 0.8986 | 0.8253 | 0.8992 | 0.7482 |
-| Distilled student | 0.8997 | 0.8861 | 0.8351 | 0.8726 | 0.6731 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| TF-IDF + logistic regression · single run | 0.9221 | 0.9078 | 0.8867 | 0.9058 | 0.7132 |
+| Text CNN · 3-seed mean | 0.9102 | 0.8940 | 0.8269 | 0.8723 | 0.6779 |
+| Fine-tuned BERT · 3-seed mean | 0.9145 | 0.8973 | 0.8392 | 0.8954 | 0.7443 |
+| LoRA BERT · 3-seed mean | 0.9212 | 0.8982 | 0.8181 | 0.9005 | 0.7506 |
+| Distilled student · 3-seed mean | 0.8993 | 0.8848 | 0.8305 | 0.8687 | 0.6701 |
+| DistilBERT with LoRA · 3-seed mean | 0.9338 | 0.9165 | 0.8587 | 0.9190 | 0.7967 |
+| DeBERTa-v3-small with LoRA · 3-seed mean | 0.9295 | 0.9080 | 0.8490 | 0.9124 | 0.7546 |
+| MiniLM + logistic regression (`embed_lr`) · single run | 0.8954 | 0.8830 | 0.8336 | 0.8807 | 0.7874 |
 
-**Compare truncation drops across model families with care.** Each model uses
-its own tokenizer. TF-IDF counts words, the BERT family counts WordPieces
-including special tokens, and DeBERTa uses SentencePiece. The same token
-budget can therefore retain different amounts of text.
+**Reading the scores**
 
-All scores are macro-F1 for seed 42. Clean scores are CPU reproductions.
-For neural models, they can differ from the stored GPU/BF16 scores in the
-main results table by up to about 0.0005. DistilBERT, DeBERTa, the embedding
-baseline and the LLM baselines have not yet run with the full profile.
+- DistilBERT scored 0.9338 on clean AG News, 0.9165 on first sentences,
+  0.9190 with 5% typos and 0.7967 on HuffPost. Its HuffPost score was
+  0.0093 above `embed_lr`, more than the spread across its three seeds
+  (0.7949–0.7990).
+- Starting from a lower clean score of 0.8954, `embed_lr` scored 0.7874 on
+  HuffPost in a single run. It had the smallest clean-to-HuffPost drop,
+  0.1080 (95% CI 0.0988–0.1168). DistilBERT’s drop was 0.1371
+  (0.1298–0.1448). The drop intervals for BERT, LoRA BERT and DeBERTa overlap.
+- At 16 tokens, TF-IDF scored 0.8867. Its drop of 0.0353 (95% CI
+  0.0292–0.0414) was smaller than the drops for the other seven models.
 
-- On clean AG News, the TF-IDF baseline and LoRA BERT scored within 0.0005
-  of each other. On HuffPost, the two BERT-based models scored about 0.75,
-  the baseline 0.71 and the CNN and student about 0.67.
-- At 5% character noise, macro-F1 dropped by 0.015 to 0.022 for the baseline,
-  BERT and LoRA, and by 0.027 to 0.039 for the student and CNN.
-- Truncating to 16 tokens lowered macro-F1 by 0.035 for the baseline and
-  0.065 to 0.096 for the other models. At 64 tokens, the largest drop was
-  under 0.004.
-- The balanced HuffPost samples contained 564 articles in the later period
-  and 6,448 in the earlier period. The reported intervals compare each period
-  with clean AG News, so they cannot establish a change between periods.
+### Interpretation and limits
 
-**How many articles changed?**
+- The slice intervals measure **drops** (clean minus slice) under article
+  resampling. They do not measure training-seed variation or establish a
+  pairwise ranking of the models’ raw scores.
+- The first sentence approximates a headline because AG News merges title
+  and description. A 16-token budget retains different amounts of text.
+  TF-IDF counts words, the BERT family counts WordPieces including special
+  tokens, and DeBERTa uses SentencePiece. Comparisons across tokenizer
+  families are therefore limited.
+- HuffPost is the only external source. The mapping keeps five editorial
+  categories (World News, Sports, Business, Science and Tech), combining
+  Science and Tech as Sci/Tech. Absolute scores partly reflect this mapping.
+  The leakage audit found no exact or near duplicates against AG News
+  training or validation, so the mapped and de-duplicated sets were identical.
+- The time comparison covers HuffPost only. The later balanced sample has
+  just 564 articles versus 6,448 earlier, so the comparison is inconclusive.
 
-Keeping only the first sentence changed **1,958 of 7,600** AG News test
-articles. Typos affected **7,583** articles at 1% and **7,600** at both
-3% and 5%. The rates apply to eligible letters within each article.
-
-The table shows how many of the 7,600 articles each token budget shortened.
-The saved `runs/phase2-step3/slices_manifest.json` includes tokenizer checks
-even for models without full-run scores. A changed input can still produce
-the same prediction.
-
-| Tokenizer and models | 16 tokens | 32 tokens | 64 tokens |
-|---|---:|---:|---:|
-| Words (TF-IDF) | 7,550 | 5,233 | 119 |
-| BERT WordPiece (CNN, BERT, LoRA BERT, student, DistilBERT) | 7,600 | 7,112 | 1,058 |
-| MiniLM WordPiece (embedding baseline) | 7,600 | 7,112 | 1,058 |
-| SentencePiece (DeBERTa) | 7,600 | 7,010 | 802 |
-| Qwen (zero-shot and few-shot, including the article character limit) | 7,600 | 6,996 | 1,024 |
-
-**Limits**
-
-The first sentence only approximates a headline because AG News combines
-the title and description. HuffPost is a single external source, and its
-scores reflect both classification errors and possible disagreements in
-label mapping. The neural results cover one training seed. Full tables and
-95% bootstrap intervals for the drops are in the local `runs/full/report.html`.
+The expanded run’s local `report.html#robustness` includes the other slices,
+per-class scores and 95% bootstrap intervals for drops.
 
 ## Training and reproducibility
 
