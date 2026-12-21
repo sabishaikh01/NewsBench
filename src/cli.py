@@ -26,6 +26,7 @@ def parser() -> argparse.ArgumentParser:
             "robustness",
             "conformal",
             "ood",
+            "audit",
             "explain",
             "tune",
             "export",
@@ -118,6 +119,16 @@ def main() -> None:
     for name in ("accelerate", "alembic", "httpx", "httpcore", "matplotlib", "datasets"):
         logging.getLogger(name).setLevel(logging.WARNING)
     smoke = args.command == "smoke" or args.smoke
+    if args.command == "audit":
+        from src.evaluation.audit_run import run as audit_run
+
+        if args.model != "all" or args.semantic or args.resume:
+            raise ValueError("audit always uses both views and a fresh output")
+        options = [
+            f"robustness.{item}" if item.startswith("audit.") else item for item in args.overrides
+        ]
+        audit_run(config(smoke, ["output=null", *options]), smoke=smoke)
+        return
     if args.semantic:
         if args.command != "monitor":
             raise ValueError("--semantic is only available with monitor")

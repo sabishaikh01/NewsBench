@@ -89,6 +89,7 @@ After the training setup use `.\.venv\Scripts\python.exe` on Windows or `.venv/b
 | Check drift against the official test set | `python -m src.cli monitor` |
 | Check drift against a local CSV containing a text column | `python -m src.cli monitor --set monitor.current_csv=incoming.csv` |
 | Compare Evidently and two embedding tests on the same samples | `python -m src.cli monitor --semantic` |
+| Audit training labels using out-of-fold predictions | `python -m src.cli audit` |
 | Execute both notebooks into the run folder | `python scripts/notebooks.py full` |
 | Regenerate the interactive report | `python scripts/report.py full` |
 | Test the current serving bundle in-process | `python -m src.cli verify` |
@@ -1328,6 +1329,104 @@ MMD and 0% for the classifier. These are estimates for one reference and
 overlapping samples. Ten draws per shift give coarse detection rates.
 A drift alert can reflect style, source or topic mix, and says nothing
 directly about a change in classification accuracy.
+
+## Training label audit
+
+The audit ranks training articles for human review. It reads verified local
+AG News splits and the pinned MiniLM assets. It leaves every stored label,
+split and fitted classifier unchanged. No downloads or Cleanlab install are
+required.
+
+```powershell
+python -m src.cli audit --smoke
+python -m src.cli audit
+python -m src.cli audit --set audit.self_confidence=0.20 --set audit.agreement=0.70
+python -m pytest tests/test_audit.py tests/test_audit_run.py
+```
+
+The two views share five shuffled, stratified folds on **training articles
+only**. Every article gets one held-out probability vector from each view.
+Each TF-IDF fit learns its own vocabulary and IDF weights from the other
+four folds. The frozen MiniLM encoder from `embed_lr` runs once in memory.
+Each fold fits a fresh logistic regression head on the other four folds.
+Both views use their raw `predict_proba` outputs. Validation temperatures,
+validation scores and test scores play no role in flagging rows.
+
+Settings live under `robustness.audit` in `configs/default.yaml`. The CLI
+accepts `--set audit.<key>=<value>`.
+
+| Key | Default | Meaning |
+|---|---:|---|
+| `seed` | 42 | Stratified fold assignment and both fold classifiers. The original split stays fixed. |
+| `self_confidence` | 0.20 | Both views must give the recorded class a probability strictly below this bound. |
+| `agreement` | 0.70 | Each view must give the same unique alternative top class at least this probability. |
+| `device` | auto | MiniLM uses CUDA when available. Choose `cpu` or `cuda` explicitly. All classifier fits use CPU. |
+
+Self-confidence is the out-of-fold probability of the recorded label. Review
+priority is one minus the mean of the two self-confidences. Ties are ordered
+by the zero-based position in the processed training split (`train_id`).
+A high score can reflect a mislabeled article, an ambiguous topic or a
+mistake shared by both classifiers.
+
+### Estimating class noise
+
+The NumPy confident-joint calculation uses all training rows independently
+of the review cutoffs. Average the two probability vectors. For each class,
+set its threshold to the mean probability assigned to that class among rows
+carrying that label. Count each row against the highest-probability class
+that reaches its threshold. Leave ties and rows with no qualifying class
+unassigned. Scale each row of the count matrix back to its recorded class
+size, rounding by largest remainder. The estimated noise rate for a given
+class is its off-diagonal share. Classes with no evidence have no estimate.
+These are model-based estimates. Human review is needed to confirm errors.
+
+### Outputs and removal diagnostic
+
+Each invocation creates a new Git-ignored `runs/audit-<profile>-<timestamp>/`
+folder. Smoke mode uses the prepared smoke splits and can flag zero rows.
+
+- `audit.csv` contains the ranked flags, IDs, folds, given and suggested
+  labels, probabilities and agreeing model names. It contains no article text.
+- `audit_review.csv` adds text and a blank `human_label` column for up to
+  the 40 highest-ranked flags. Keep this file local. It is excluded from
+  MLflow. Its checksum describes the blank review sheet before annotation.
+- `audit_manifest.json` records data and fold hashes, seeds, model settings,
+  directional pair counts, raw and rescaled confident joints, noise estimates
+  and the diagnostic scores. Local MLflow tracks the text-free outputs.
+
+After the audit fixes the flags, a CPU diagnostic fits the same TF-IDF
+baseline twice, once on all training rows and once with the flagged rows
+excluded in memory. Both fits use identical hyperparameters and the unchanged
+validation and test sets. The diagnostic discards both fits. It does not
+select a model, change any labels or replace the production baseline.
+
+### Full audit results
+
+The default five-fold audit flagged **2,094 of 107,828 training articles
+(1.94%)**. Rows below show the recorded label and columns show the suggested
+label. The final column uses the separate confident-joint estimate.
+
+| Recorded label | → World | → Sports | → Business | → Sci/Tech | Flagged | Estimated noise |
+|---|---:|---:|---:|---:|---:|---:|
+| World | — | 393 | 344 | 198 | 935 | 3.85% |
+| Sports | 23 | — | 6 | 7 | 36 | 0.12% |
+| Business | 142 | 33 | — | **588** | 763 | 3.97% |
+| Sci/Tech | 129 | 19 | **212** | — | 360 | 2.16% |
+
+Business and Sci/Tech accounted for 800 flags in both directions combined
+(38.2% of flags). The confident joint estimated 2.53% overall noise after
+rescaling the confident counts. It left 28,988 rows unassigned before
+rescaling. Both views can share mistakes, especially for articles that
+cover several topics.
+
+| CPU diagnostic | Training rows | Validation macro-F1 | Test macro-F1 | Business ↔ Sci/Tech test errors |
+|---|---:|---:|---:|---:|
+| All training articles | 107,828 | 0.921806 | 0.922096 | 257 |
+| Excluding flags in memory | 105,734 | 0.921878 | 0.924018 | 243 |
+
+The validation difference was +0.000072 and the test difference was
++0.001922. This single diagnostic does not establish that removing the
+flagged articles would improve future predictions.
 
 ## Verification scope
 

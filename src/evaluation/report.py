@@ -1,6 +1,7 @@
 """Recompute diagnostics and comparisons from saved, aligned model outputs."""
 
 import logging
+from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +16,7 @@ from sklearn.metrics import (
     roc_auc_score,
 )
 from sklearn.model_selection import StratifiedKFold
+from sklearn.pipeline import Pipeline
 
 from src.evaluation.artifacts import model_card, plot_diagnostics, write_errors
 from src.evaluation.metrics import (
@@ -36,16 +38,25 @@ Outputs = dict[str, Floats | Ints]
 LLM_COUNTS = ("shots", "input_tokens", "output_tokens", "cache_hits")
 
 
-def cross_validate(train: pd.DataFrame, folds: int, seed: int, c: float) -> pd.DataFrame:
-    """Refit the entire reference pipeline in every fold to avoid vocabulary leakage."""
+def baseline_folds(
+    train: pd.DataFrame, folds: int, seed: int, c: float
+) -> Iterator[tuple[Ints, Ints, Pipeline]]:
+    """Share training-only splits and fold-local TF-IDF fits between CV and the audit."""
     y = train["label"].to_numpy(dtype=np.int64)
     if folds < 2 or np.bincount(y, minlength=K).min() < folds:
         raise ValueError("Use at least two folds and at most the smallest training class size")
     splitter = StratifiedKFold(n_splits=folds, shuffle=True, random_state=seed)
-    scores = []
-    for fold, (fit, holdout) in enumerate(splitter.split(train, y), start=1):
+    for fit, holdout in splitter.split(train, y):
         pipeline = make_baseline(seed, c)
         pipeline.fit(train.iloc[fit]["text"], y[fit])
+        yield fit, holdout, pipeline
+
+
+def cross_validate(train: pd.DataFrame, folds: int, seed: int, c: float) -> pd.DataFrame:
+    """Refit the entire reference pipeline in every fold to avoid vocabulary leakage."""
+    y = train["label"].to_numpy(dtype=np.int64)
+    scores = []
+    for fold, (fit, holdout, pipeline) in enumerate(baseline_folds(train, folds, seed, c), start=1):
         predicted = pipeline.predict(train.iloc[holdout]["text"])
         scores.append(
             {

@@ -11,6 +11,12 @@ data:
   val_limit: 0
   test_limit: 0
 robustness:
+  # Training-label audit settings are excluded from training and resume hashes.
+  audit:
+    seed: 42  # Shuffle seed for five stratified folds shared by both views.
+    self_confidence: 0.20  # Both models must assign less than this to the given class.
+    agreement: 0.70  # Both must assign at least this to the same alternative top class.
+    device: auto  # Frozen MiniLM only. auto uses CUDA if available. All fitting stays on CPU.
   # monitor --semantic uses verified local inputs only. No change to training hashes.
   semantic:
     sample_size: 2000  # Per side, divisible by 20 for exact mixture proportions.
