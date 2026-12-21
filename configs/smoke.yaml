@@ -1,4 +1,12 @@
 output: runs/smoke
+robustness:
+  # monitor --semantic --smoke uses tiny samples of the same verified full sources.
+  semantic:
+    sample_size: 20
+    draws: 2
+    null_draws: 3
+    n_permutations: 49
+    device: cpu
 data:
   root: runs/smoke/data
   train_limit: 128

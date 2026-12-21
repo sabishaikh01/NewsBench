@@ -11,6 +11,18 @@ data:
   val_limit: 0
   test_limit: 0
 robustness:
+  # monitor --semantic uses verified local inputs only. No change to training hashes.
+  semantic:
+    sample_size: 2000  # Per side, divisible by 20 for exact mixture proportions.
+    draws: 10  # Repeated current samples per shift, or from monitor.current_csv.
+    null_draws: 50  # Clean AG News test draws against the fixed training reference.
+    n_permutations: 500  # Balanced MMD permutations and label shuffles per classifier fold.
+    seed: 42  # Reference, current draws, classifier folds and permutation tests.
+    alpha: 0.05  # Per semantic test. Evidently retains its own unchanged rule.
+    device: auto  # auto, cpu or cuda for the pinned MiniLM encoder. Statistics run on CPU.
+  ood:
+    validation_fpr: 0.05  # Maximum share flagged on AG News validation, per score and seed.
+    shuffle_seed: 1729  # Shared word-order control. Must match the separate CUDA replay cache.
   # Read-only split conformal evaluation of the saved expanded run, independent of training.
   conformal:
     alpha: 0.1  # Target marginal coverage 1 - alpha, strictly between 0 and 1.

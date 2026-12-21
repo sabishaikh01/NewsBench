@@ -88,6 +88,7 @@ After the training setup use `.\.venv\Scripts\python.exe` on Windows or `.venv/b
 | Export and benchmark trained models | `python -m src.cli export` |
 | Check drift against the official test set | `python -m src.cli monitor` |
 | Check drift against a local CSV containing a text column | `python -m src.cli monitor --set monitor.current_csv=incoming.csv` |
+| Compare Evidently and two embedding tests on the same samples | `python -m src.cli monitor --semantic` |
 | Execute both notebooks into the run folder | `python scripts/notebooks.py full` |
 | Regenerate the interactive report | `python scripts/report.py full` |
 | Test the current serving bundle in-process | `python -m src.cli verify` |
@@ -873,6 +874,98 @@ temperatures, model versions, training seeds and validation subset fingerprints.
   splits overlap and reuse the same test articles, these spreads measure
   sensitivity to the partition and are not confidence intervals.
 
+## Out-of-distribution scoring
+
+An OOD flag means that an article received an unusually high score compared
+with AG News validation articles. An unfamiliar article can still receive a
+confident prediction, and a familiar one can be hard to classify.
+
+| Score | Models | Higher values mean |
+|---|---|---|
+| MSP, expressed as `1 - max(p)` | All eight fitted models | Less confidence in the top class |
+| Energy, `-T * logsumexp(logits / T)` | Six neural models | Less total evidence on the model's logit scale |
+
+Here `T` is the saved validation temperature and `p = softmax(logits / T)`.
+Energy requires raw logits because a common offset changes energy while leaving
+the probabilities unchanged. Compare scores within a model and seed.
+
+### Reproduce the OOD evaluation
+
+The scoring command reads the expanded run selected by
+`runs/last_expanded_path.txt`. It uses saved arrays only. The separate CUDA
+command below builds the missing logit cache once using the local weights,
+the full robustness run, its slice manifest and the conformal probability cache.
+It does no training, temperature fitting or data preparation.
+
+```bash
+# Only when building a new OOD cache
+python -m scripts.cache_ood
+
+# Offline scoring from the saved arrays
+python -m src.cli ood --model all
+python -m src.cli ood --model distilbert --set ood.validation_fpr=0.05
+python -m src.cli ood --smoke
+python -m pytest tests/test_ood.py tests/test_ood_cache.py tests/test_ood_run.py
+```
+
+Use any fitted model ID, `neural` or `all`. Smoke mode reads the expanded smoke
+run named in `runs/last_expanded_smoke_path.txt` and checks clean scoring only.
+Unavailable comparisons are listed in the manifest. The CLI never starts
+inference to fill a gap.
+
+| Key in `configs/default.yaml` | Default | Meaning |
+|---|---:|---|
+| `robustness.ood.validation_fpr` | 0.05 | Target upper bound on the fraction of validation articles flagged. Use `--set ood.validation_fpr=...` to change it. |
+| `robustness.ood.shuffle_seed` | 1729 | Seed for a shared permutation of words within each test article. Changing it requires a new cache with that seed. |
+
+The replay verifies the perturbation hashes and ordered HuffPost IDs before
+scoring. For `headline`, `truncate_16`, `typos_0.05` and `huffpost_full`, the
+neural replay must reproduce every saved class probability within `1e-5`
+absolute error using the original temperature. A mismatch stops the replay.
+MSP uses the saved probabilities for these four views.
+
+The extra `word_shuffle` control keeps each article's words and original label
+while scrambling word order. This tests sensitivity to word order and retains
+news vocabulary. It cannot establish performance on a genuinely unrelated
+domain. The new control has no prior probability reference. The replay stores
+only logits in its archives and records the seed, ordered text SHA-256 and ID
+hashes in the cache manifest. It never writes shuffled text.
+
+### Read the OOD results
+
+For each score and training seed, sort the `n` validation scores in ascending
+order. Use the value at one-based rank `n - floor(n * validation_fpr)` as the
+cutoff. Flag only scores strictly above it. Ties can lower the observed rate.
+The same cutoff applies to clean AG News test articles and all shifted views.
+
+- `flagged_rate` gives the share of articles flagged. `error_recall` gives the
+  share of all top-1 errors caught by the flag and is blank when there are no errors.
+- AUROC compares clean test scores with each shifted view as the positive class.
+  A value near 0.5 indicates little separation. `fpr95` is the lowest clean
+  false-positive rate that detects at least 95% of the shifted view. This ROC
+  diagnostic has no effect on the validation cutoff. Both fields are blank on
+  the clean reference row.
+- Each `ood-<timestamp>/` folder contains `ood.csv`, `ood.json`, an
+  `ood_manifest.json` with checksums, and local MLflow tracking. Neural rows
+  report the mean and sample standard deviation over seeds 42, 43 and 44.
+  TF-IDF and `embed_lr` have one run each. JSON keeps each seed's actual cutoff.
+- The gitignored `scores/<model>/seed-<seed>.npz` files contain per-article IDs,
+  scores and flags. For example, `test__ids`, `test__msp` and `test__msp__flag`
+  share row order. AG News IDs are zero-based positions within the split,
+  and HuffPost IDs come from the mapped cohort.
+
+### Observed separation
+
+Both HuffPost and AG News contain news articles. Across the 14 model and
+score combinations in the full run, HuffPost AUROC ranged from 0.6145 to
+0.7921. Detecting 95% of the HuffPost articles would also flag 69.29% to
+91.42% of clean AG News articles. The distributions overlap substantially.
+
+At the validation cutoff targeting 5% false positives, DistilBERT energy
+flagged 4.76% of clean articles and 27.80% of HuffPost articles, catching
+50.55% of the HuffPost classification errors. Its word-shuffle AUROC was
+0.5155, close to chance. These DistilBERT values average the three seeds.
+
 ## Multi-seed comparison
 
 **Estimated time on the 6 GB RTX 4050 Laptop GPU is 2½–3 hours for the six neural
@@ -1130,6 +1223,111 @@ The service verifies checksums and warms the model before accepting requests. It
 Run `docker compose up --build --wait` from this directory with a complete bundle. The container runs as an unprivileged user with a read-only model mount and binds to loopback. Set `BUNDLE_DIR` to `runs/full/bundle-int8` or a retained `runs/full/versions` subdirectory and restart to switch versions. Use `docker compose down` to stop. Add authentication, TLS and rate limits at your ingress before exposing the API externally.
 
 The [drift report](reports/full/drift.json) compares up to 10,000 training examples with incoming articles using five numeric descriptors and Bonferroni-adjusted KS thresholds. It found zero drifted descriptors in the official test comparison. This check cannot detect every semantic shift. Review recent labeled examples, per-class metrics and calibration before deploying to a new domain. These labels describe topics and do not verify claims.
+
+### Semantic drift monitoring
+
+`monitor --semantic` runs the existing Evidently check and two tests on the
+same articles using the frozen, pinned `all-MiniLM-L6-v2` encoder from
+`embed_lr`. It requires the verified full AG News snapshot and local MiniLM
+weights. The shift experiment also requires the cached mapped HuffPost
+source. Missing inputs stop the command. It never downloads data, rebuilds
+splits or updates the news classifiers.
+
+```powershell
+python -m src.cli monitor --semantic --smoke
+python -m src.cli monitor --semantic
+python -m src.cli monitor --semantic --set semantic.n_permutations=999 --set semantic.draws=20
+python -m src.cli monitor --semantic --set monitor.current_csv=incoming.csv
+python -m pytest tests/test_drift_semantic.py tests/test_drift_run.py
+```
+
+With a local CSV, the command compares samples from its `text` column to the
+fixed training reference and skips the shift experiment. Supply at least
+`sample_size` rows, with no blank articles. Plain `monitor` retains the
+original descriptor-only workflow.
+
+#### Settings
+
+The keys live under `robustness.semantic` in `configs/default.yaml` so training
+resume hashes stay unchanged. The CLI also accepts `--set semantic.<key>=...`.
+
+| Key | Default | Purpose |
+|---|---:|---|
+| `sample_size` | 2000 | Articles per side. Multiples of 20 give exact mixture sizes. |
+| `draws` | 10 | Current samples per shift or incoming CSV. |
+| `null_draws` | 50 | Clean AG News test samples for estimating false alarms. |
+| `n_permutations` | 500 | Label permutations for MMD and for each held-out classifier fold. |
+| `seed` | 42 | Fixed training reference, current draws, folds and permutations. |
+| `alpha` | 0.05 | Per-test alert threshold for MMD and the classifier. |
+| `device` | auto | MiniLM uses CUDA when available. Choose `cpu` or `cuda` explicitly if needed. Statistics run on CPU. |
+
+Smoke mode samples the same full sources using 20 articles per side, three
+clean draws, two draws per shift, 49 permutations and CPU embeddings.
+Its results check the workflow only.
+
+#### How to read the tests
+
+- **Evidently** runs two-sided KS tests on character and word counts, unique
+  word fraction, digit fraction and uppercase fraction. A descriptor alerts
+  at p ≤ 0.01. The dataset alert requires three of five. The report also
+  counts draws with at least one descriptor alert.
+- **MMD** measures the squared distance between the two sample distributions
+  with an RBF kernel. The bandwidth is the median Euclidean distance over
+  pooled, distinct row pairs. The biased estimate includes diagonal terms.
+  The p-value is one plus the number of balanced permutations at least as
+  extreme as observed, divided by one plus the number of permutations.
+- **Classifier** fits logistic regression to distinguish reference from
+  current embeddings. AUROC averages two stratified held-out folds. Within
+  each fold the test permutes held-out labels against fixed scores. Twice
+  the smaller one-sided p-value, capped at one, controls for the two folds.
+  Both embedding tests alert at p ≤ `alpha`.
+
+Each draw samples without replacement. The style shifts use the same test
+rows as the paired clean draw. The first sentence approximates a headline.
+The 5% typos reuse `robustness.slices.seed` and the word shuffle reuses
+`robustness.ood.shuffle_seed`. Increasing HuffPost fractions replace nested
+subsets of the same draw. The sports scenario samples 70% Sports and 30%
+other topics from the test set. The tests see no topic labels.
+
+Each run writes a new `runs/semantic-<profile>-<timestamp>/` folder.
+`drift.html` and `drift.csv` summarize alerts and between-draw spread.
+`drift.json` includes the test statistics, p-values, seeds and SHA-256 hashes
+of the ordered embeddings. MLflow logs the summary locally. Article text
+and embedding vectors stay in memory.
+
+#### Observed detection rates
+
+The full run used one fixed 2,000-article training reference, 2,000 current
+articles per draw and 500 permutations. Counts show alerts per draw. The
+last two columns give the mean ± sample standard deviation across draws.
+MMD² is multiplied by 1,000 here for readability.
+
+| Current sample | Evidently dataset | Any KS | MMD | Classifier | MMD² × 1,000 | CV AUROC |
+|---|---:|---:|---:|---:|---:|---:|
+| Clean AG News | 0/50 | 2/50 | 1/50 | 0/50 | 0.400 ± 0.030 | 0.498 ± 0.011 |
+| Mapped HuffPost | 10/10 | 10/10 | 10/10 | 10/10 | 8.821 ± 0.318 | 0.891 ± 0.005 |
+| 70% Sports | 0/10 | 10/10 | 10/10 | 10/10 | 11.177 ± 0.188 | 0.730 ± 0.005 |
+| First sentence | 10/10 | 10/10 | 8/10 | 5/10 | 0.485 ± 0.032 | 0.524 ± 0.008 |
+| 5% typos | 0/10 | 10/10 | 10/10 | 10/10 | 9.876 ± 0.078 | 0.970 ± 0.001 |
+| Word shuffle | 0/10 | 0/10 | 10/10 | 10/10 | 5.591 ± 0.092 | 0.935 ± 0.002 |
+| 5% HuffPost | 0/10 | 0/10 | 2/10 | 0/10 | 0.418 ± 0.039 | 0.500 ± 0.012 |
+| 10% HuffPost | 3/10 | 10/10 | 7/10 | 1/10 | 0.482 ± 0.042 | 0.511 ± 0.011 |
+| 25% HuffPost | 10/10 | 10/10 | 10/10 | 10/10 | 0.915 ± 0.069 | 0.563 ± 0.009 |
+| 50% HuffPost | 10/10 | 10/10 | 10/10 | 10/10 | 2.492 ± 0.152 | 0.671 ± 0.009 |
+
+Shuffling words preserves all five descriptors. Both embedding tests
+detected it in every draw. With 70% Sports, character count and digit
+fraction triggered individual alerts every time, below Evidently's
+three-column dataset threshold. For first sentences, Evidently alerted
+every time while MMD missed two draws and the classifier missed five.
+At 5% HuffPost, all three methods missed most draws. The first tested
+mixture with unanimous detection was 25%.
+
+The clean false-alarm rates were 0% for Evidently's dataset alert, 2% for
+MMD and 0% for the classifier. These are estimates for one reference and
+overlapping samples. Ten draws per shift give coarse detection rates.
+A drift alert can reflect style, source or topic mix, and says nothing
+directly about a change in classification accuracy.
 
 ## Verification scope
 

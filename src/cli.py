@@ -25,6 +25,7 @@ def parser() -> argparse.ArgumentParser:
             "evaluate",
             "robustness",
             "conformal",
+            "ood",
             "explain",
             "tune",
             "export",
@@ -38,6 +39,7 @@ def parser() -> argparse.ArgumentParser:
     cli.add_argument("--model", choices=["all", "neural", *MODELS, *LLM_VARIANTS], default="all")
     cli.add_argument("--set", dest="overrides", action="append", default=[], metavar="key=value")
     cli.add_argument("--smoke", action="store_true", help="Use the small, isolated smoke profile")
+    cli.add_argument("--semantic", action="store_true", help="Run both drift checks with monitor")
     cli.add_argument(
         "--resume", action="store_true", help="Continue from the most recent complete epoch"
     )
@@ -116,6 +118,31 @@ def main() -> None:
     for name in ("accelerate", "alembic", "httpx", "httpcore", "matplotlib", "datasets"):
         logging.getLogger(name).setLevel(logging.WARNING)
     smoke = args.command == "smoke" or args.smoke
+    if args.semantic:
+        if args.command != "monitor":
+            raise ValueError("--semantic is only available with monitor")
+        from src.evaluation.drift_run import run as semantic_run
+
+        # Keep the full test pool and pinned encoder in smoke mode. Only reduce the experiment.
+        options = ["output=null"]
+        if smoke:
+            settings = config(True).robustness.semantic
+            options.extend(f"robustness.semantic.{k}={v}" for k, v in settings.items())
+        options.extend(
+            f"robustness.{item}" if item.startswith("semantic.") else item
+            for item in args.overrides
+        )
+        semantic_run(config(overrides=options), smoke=smoke)
+        return
+    if args.command == "ood":
+        # Scoring only. Never dispatch to preparation, inference or training.
+        from src.evaluation.ood_run import run as ood_run
+
+        options = [
+            f"robustness.{item}" if item.startswith("ood.") else item for item in args.overrides
+        ]
+        ood_run(config(smoke, ["output=null", *options]), model=args.model, smoke=smoke)
+        return
     if args.command == "conformal":
         # A null output selects a fresh child of the expanded run, never the training output.
         from src.evaluation.conformal_run import run as conformal_run
@@ -144,7 +171,7 @@ def main() -> None:
         run_suite(args)
         return
     if args.model == "neural":
-        raise ValueError("--model neural is only available for multiseed, robustness and conformal")
+        raise ValueError("--model neural requires multiseed, robustness, conformal or ood")
     cfg = config(smoke, args.overrides)
     command = args.command
     root = Path(cfg.output)
