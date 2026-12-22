@@ -109,3 +109,33 @@ def test_full_manifest_with_smoke_rows_is_rejected(expanded: Path, stage: str) -
     _save(expanded, stage, 1, mixed=True)
     with pytest.raises(ValueError):
         load(expanded)
+
+
+def test_drift_pin_binds_both_experiment_and_expanded_run(expanded: Path) -> None:
+    folder = expanded.parent / "semantic-full-20261221-175959-491661"
+    folder.mkdir()
+    table, result = folder / "drift.csv", folder / "drift.json"
+    table.write_text("scenario,draws\n", encoding="utf-8")
+    data = {
+        "manifest": {
+            "profile": "full",
+            "settings": {"alpha": 0.05},
+            "files": {table.name: digest(table)},
+        },
+        "summary": [],
+        "draws": [],
+    }
+    save_json(result, data)
+    pin = expanded / "reliability_sources.json"
+    links = {
+        "profile": "full",
+        "source_manifest_sha256": digest(expanded / "manifest.json"),
+        "drift": {"folder": folder.name, "sha256": digest(result)},
+    }
+    save_json(pin, {**links, "source_manifest_sha256": "c" * 64})
+    assert load(expanded) == {}
+    save_json(pin, links)
+    assert load(expanded) == {"drift": data}
+    result.write_bytes(result.read_bytes() + b"\n")
+    with pytest.raises(ValueError):
+        load(expanded)

@@ -108,7 +108,19 @@ align-items:center;gap:16px 28px;padding:18px 20px;border:1px solid var(--rule);
 #robustness .rb-audit{padding:12px}#robustness h2{font-size:1.55rem}}
 @media print{#robustness .scroll{overflow:visible}#robustness th,#robustness td{font-size:9px;padding:4px}
 #robustness tr{break-inside:avoid}#robustness nav{display:none}}
-code{overflow-wrap:anywhere}</style></head>
+code{overflow-wrap:anywhere}</style><style id="reliability-style">
+.reliability{scroll-margin-top:16px}
+.reliability h2{font-size:1.85rem}
+.reliability h3{margin:24px 0 10px;font-size:1.13rem}
+.reliability .scroll{border-radius:7px;scrollbar-width:thin}
+.reliability td,.reliability th{padding:9px 10px}
+.reliability tbody tr:nth-child(even){background:var(--wash)}
+.reliability tbody tr:hover{background:var(--pale)}
+.reliability tbody th{position:sticky;left:0;background:var(--paper)}
+.reliability .rl-tag{font-size:.78rem;color:var(--sea);font-weight:700;letter-spacing:.1em;text-transform:uppercase}
+.reliability .rl-limit{margin-top:20px;border-left:3px solid var(--sea);padding:0 14px}
+.reliability .rl-limit b{display:block;color:var(--ink)}
+</style></head>
     <body><main><header><div class="tag">NewsBench &nbsp; / &nbsp; full profile</div>
     <h1>AG News · Multi-seed comparison</h1><p>All runs share split seed 42 and the same ordered articles from data/processed.</p><div class="row"><div><strong>107,828</strong><span>Training articles</span></div><div><strong>11,981</strong><span>Validation articles</span></div><div><strong>7,600</strong><span>Test articles</span></div></div></header>
     <section><h2>Macro-F1 across training seeds</h2><p>Models are ranked by mean validation macro-F1. Repeated runs show the arithmetic mean ± sample standard deviation across seeds. Models run once have no estimated seed variation.</p>
@@ -481,7 +493,88 @@ code{overflow-wrap:anywhere}</style></head>
             <td>0.81020</td><td>+0.08521</td><td>[+0.07407, +0.09663]</td><td>Independent</td></tr><tr><th scope="row">HuffPost · De-duplicated · later</th><td>564</td>
             <td>0.83593</td><td>+0.05948</td><td>[+0.02894, +0.09075]</td><td>Independent</td></tr></tbody></table></div></details>
     <div class="rb-note"><h3>Interpretation and limits</h3><p>Headline-only uses the first sentence as an approximation of the headline. The HuffPost mapping drops most categories to match the four AG News topics. The time shift covers HuffPost only. The later period has a smaller balanced sample (564 articles compared with 6,448 earlier), which limits precision. HuffPost is the single external source. Results depend on the mapping, sampling, date cutoff and perturbation choices. They cannot establish performance on other publishers.</p></div></section>
-    <section><h2>Paired test comparison</h2><p>The paired bootstrap uses 2,000 resamples and fixed seed 1729. Each draw samples test rows with replacement and uses those same indices for every model, seed and the baseline. The 2.5th and 97.5th percentiles of the mean differences give pointwise 95% confidence intervals. These intervals measure test sampling uncertainty conditional on the fitted runs.</p>
+    <!-- NewsBench reliability begin -->
+<section class="reliability" id="conformal"><div class="rl-tag">Full profile</div><h2>Conformal prediction</h2><p>The coverage target is 90%. Each cell shows measured coverage / review rate. Review includes empty sets and sets larger than 1. Neural results are means across training seeds. TF-IDF and MiniLM + LR each ran once. LAC coverage falls to about 60–79% on HuffPost. Deterministic APS coverage is about 88–96% on HuffPost. The split check repeatedly fits the cutoff on half the validation rows and measures coverage on the other half and the unchanged test set.</p>
+<h3>LAC · coverage / review</h3><div class="scroll" tabindex="0"><table aria-label="LAC · coverage / review"><thead><tr><th scope="col">Model</th><th scope="col">AG News</th><th scope="col">HuffPost</th><th scope="col">First sentence</th><th scope="col">16 tokens</th><th scope="col">5% typos</th></tr></thead><tbody>
+<tr><th scope="row">TF-IDF</th><td>89.6% / 4.8%</td><td>59.9% / 24.8%</td><td>87.1% / 6.9%</td><td>83.6% / 9.2%</td><td>87.4% / 6.1%</td></tr>
+<tr><th scope="row">Text CNN</th><td>89.6% / 3.2%</td><td>61.0% / 17.1%</td><td>87.4% / 4.3%</td><td>79.4% / 7.8%</td><td>83.4% / 8.0%</td></tr>
+<tr><th scope="row">BERT</th><td>90.0% / 3.0%</td><td>69.9% / 9.5%</td><td>88.0% / 3.7%</td><td>81.1% / 6.1%</td><td>87.1% / 4.6%</td></tr>
+<tr><th scope="row">LoRA BERT</th><td>89.9% / 4.1%</td><td>69.2% / 12.7%</td><td>87.3% / 5.2%</td><td>77.5% / 9.7%</td><td>87.6% / 5.0%</td></tr>
+<tr><th scope="row">Student</th><td>89.5% / 2.1%</td><td>64.0% / 8.7%</td><td>88.0% / 2.4%</td><td>82.4% / 3.3%</td><td>85.3% / 4.6%</td></tr>
+<tr><th scope="row">DistilBERT</th><td>90.0% / 6.0%</td><td>69.1% / 19.6%</td><td>87.8% / 7.1%</td><td>80.1% / 11.2%</td><td>87.9% / 7.0%</td></tr>
+<tr><th scope="row">DeBERTa</th><td>90.2% / 5.2%</td><td>66.6% / 18.1%</td><td>87.4% / 6.9%</td><td>78.8% / 11.3%</td><td>88.3% / 6.0%</td></tr>
+<tr><th scope="row">MiniLM + LR</th><td>89.6% / 2.5%</td><td>78.8% / 4.7%</td><td>88.4% / 2.5%</td><td>83.4% / 3.3%</td><td>88.1% / 2.7%</td></tr>
+</tbody></table></div>
+<h3>Deterministic APS · coverage / review</h3><div class="scroll" tabindex="0"><table aria-label="Deterministic APS · coverage / review"><thead><tr><th scope="col">Model</th><th scope="col">AG News</th><th scope="col">HuffPost</th><th scope="col">First sentence</th><th scope="col">16 tokens</th><th scope="col">5% typos</th></tr></thead><tbody>
+<tr><th scope="row">TF-IDF</th><td>89.7% / 85.2%</td><td>95.9% / 98.3%</td><td>90.6% / 86.9%</td><td>95.0% / 93.3%</td><td>92.8% / 89.2%</td></tr>
+<tr><th scope="row">Text CNN</th><td>89.8% / 84.1%</td><td>93.0% / 97.3%</td><td>89.6% / 84.7%</td><td>92.2% / 90.1%</td><td>97.6% / 95.3%</td></tr>
+<tr><th scope="row">BERT</th><td>89.5% / 34.0%</td><td>88.3% / 59.8%</td><td>89.3% / 36.2%</td><td>90.4% / 49.5%</td><td>91.7% / 38.1%</td></tr>
+<tr><th scope="row">LoRA BERT</th><td>89.4% / 70.1%</td><td>94.1% / 90.3%</td><td>90.2% / 72.4%</td><td>95.0% / 88.9%</td><td>91.0% / 73.0%</td></tr>
+<tr><th scope="row">Student</th><td>89.7% / 80.3%</td><td>92.5% / 95.0%</td><td>89.1% / 80.3%</td><td>87.3% / 79.7%</td><td>98.0% / 95.0%</td></tr>
+<tr><th scope="row">DistilBERT</th><td>89.8% / 70.9%</td><td>96.4% / 91.7%</td><td>90.4% / 71.7%</td><td>94.1% / 81.4%</td><td>88.7% / 75.0%</td></tr>
+<tr><th scope="row">DeBERTa</th><td>89.7% / 64.0%</td><td>96.4% / 90.3%</td><td>90.4% / 66.5%</td><td>95.0% / 84.4%</td><td>88.1% / 68.3%</td></tr>
+<tr><th scope="row">MiniLM + LR</th><td>90.4% / 74.8%</td><td>91.3% / 85.3%</td><td>91.4% / 76.2%</td><td>91.4% / 80.3%</td><td>88.5% / 76.9%</td></tr>
+</tbody></table></div>
+<h3>20-split validation check · mean coverage ± SD across splits</h3><div class="scroll" tabindex="0"><table aria-label="20-split validation check · mean coverage ± SD across splits"><thead><tr><th scope="col">Model</th><th scope="col">LAC held out</th><th scope="col">LAC test</th><th scope="col">APS held out</th><th scope="col">APS test</th></tr></thead><tbody>
+<tr><th scope="row">TF-IDF</th><td>90.24% ± 0.60%</td><td>89.72% ± 0.33%</td><td>90.03% ± 0.45%</td><td>89.64% ± 0.23%</td></tr>
+<tr><th scope="row">Text CNN</th><td>90.03% ± 0.42%</td><td>89.59% ± 0.21%</td><td>89.98% ± 0.44%</td><td>89.72% ± 0.20%</td></tr>
+<tr><th scope="row">BERT</th><td>90.07% ± 0.61%</td><td>90.04% ± 0.28%</td><td>90.06% ± 0.58%</td><td>89.51% ± 0.31%</td></tr>
+<tr><th scope="row">LoRA BERT</th><td>90.11% ± 0.57%</td><td>89.96% ± 0.29%</td><td>89.89% ± 0.48%</td><td>89.35% ± 0.26%</td></tr>
+<tr><th scope="row">Student</th><td>90.01% ± 0.51%</td><td>89.49% ± 0.25%</td><td>90.10% ± 0.48%</td><td>89.80% ± 0.22%</td></tr>
+<tr><th scope="row">DistilBERT</th><td>90.10% ± 0.62%</td><td>89.97% ± 0.26%</td><td>89.81% ± 0.49%</td><td>89.69% ± 0.22%</td></tr>
+<tr><th scope="row">DeBERTa</th><td>90.08% ± 0.60%</td><td>90.25% ± 0.31%</td><td>90.02% ± 0.59%</td><td>89.78% ± 0.32%</td></tr>
+<tr><th scope="row">MiniLM + LR</th><td>90.09% ± 0.61%</td><td>89.67% ± 0.28%</td><td>90.10% ± 0.65%</td><td>90.46% ± 0.35%</td></tr>
+</tbody></table></div>
+<p class="rl-limit"><b>Interpretation and limits</b>Validation also informed model selection and temperature scaling. Measured coverage on these samples does not establish coverage on future sources. The split check holds out articles only from fitting the conformal cutoff.</p></section>
+<section class="reliability" id="ood"><div class="rl-tag">Full profile</div><h2>OOD scoring</h2><p>The flag targets 5% false positives on AG News validation. AUROC compares clean test articles with each shifted view. Neural results are means across training seeds. The two linear models ran once. HuffPost AUROC spans 0.61–0.79 across the measured scores.</p>
+<h3>Maximum probability · 1 − max(p)</h3><div class="scroll" tabindex="0"><table aria-label="Maximum probability · 1 − max(p)"><thead><tr><th scope="col">Model</th><th scope="col">HuffPost AUROC</th><th scope="col">Shuffle AUROC</th><th scope="col">Clean error recall</th><th scope="col">HuffPost error recall</th><th scope="col">Shuffle error recall</th></tr></thead><tbody>
+<tr><th scope="row">TF-IDF</th><td>0.7884</td><td>0.5017</td><td>29.9%</td><td>50.3%</td><td>27.9%</td></tr>
+<tr><th scope="row">Text CNN</th><td>0.7582</td><td>0.5547</td><td>29.2%</td><td>42.7%</td><td>29.9%</td></tr>
+<tr><th scope="row">BERT</th><td>0.6797</td><td>0.4991</td><td>27.6%</td><td>30.5%</td><td>25.2%</td></tr>
+<tr><th scope="row">LoRA BERT</th><td>0.7090</td><td>0.5124</td><td>31.6%</td><td>34.1%</td><td>27.9%</td></tr>
+<tr><th scope="row">Student</th><td>0.7373</td><td>0.5002</td><td>24.6%</td><td>35.0%</td><td>24.7%</td></tr>
+<tr><th scope="row">DistilBERT</th><td>0.7264</td><td>0.5027</td><td>35.7%</td><td>42.1%</td><td>32.7%</td></tr>
+<tr><th scope="row">DeBERTa</th><td>0.7297</td><td>0.4762</td><td>34.0%</td><td>37.5%</td><td>31.0%</td></tr>
+<tr><th scope="row">MiniLM + LR</th><td>0.6145</td><td>0.4784</td><td>22.3%</td><td>27.1%</td><td>21.5%</td></tr>
+</tbody></table></div>
+<h3>Energy · neural models</h3><div class="scroll" tabindex="0"><table aria-label="Energy · neural models"><thead><tr><th scope="col">Model</th><th scope="col">HuffPost AUROC</th><th scope="col">Shuffle AUROC</th><th scope="col">Clean error recall</th><th scope="col">HuffPost error recall</th><th scope="col">Shuffle error recall</th></tr></thead><tbody>
+<tr><th scope="row">Text CNN</th><td>0.7921</td><td>0.5673</td><td>21.0%</td><td>51.2%</td><td>24.3%</td></tr>
+<tr><th scope="row">BERT</th><td>0.7056</td><td>0.4985</td><td>25.0%</td><td>42.2%</td><td>23.0%</td></tr>
+<tr><th scope="row">LoRA BERT</th><td>0.7529</td><td>0.5250</td><td>22.0%</td><td>46.2%</td><td>23.9%</td></tr>
+<tr><th scope="row">Student</th><td>0.7674</td><td>0.5000</td><td>18.3%</td><td>41.9%</td><td>18.2%</td></tr>
+<tr><th scope="row">DistilBERT</th><td>0.7753</td><td>0.5155</td><td>23.4%</td><td>50.5%</td><td>27.0%</td></tr>
+<tr><th scope="row">DeBERTa</th><td>0.7887</td><td>0.4764</td><td>23.6%</td><td>58.3%</td><td>26.2%</td></tr>
+</tbody></table></div>
+<p class="rl-limit"><b>Interpretation and limits</b>Confidence-based scores do not separate HuffPost well in these runs. Detecting 95% of HuffPost articles would also flag about 69–91% of clean AG News articles. HuffPost still contains news. Shuffling words changes their order while preserving the vocabulary. These comparisons cannot establish detection performance on an unrelated domain. Error recall measures the share of classification errors flagged.</p></section>
+<section class="reliability" id="semantic-drift"><div class="rl-tag">Full profile</div><h2>Semantic drift detection</h2><p>Alerts per draw on 2,000 articles per side. Evidently requires three of five descriptor tests to alert. The embedding checks use RBF MMD and cross-validated logistic regression with 500 permutations and a 5.0% significance level. Clean false-positive rates were 0.0% for Evidently, 2.0% for MMD, 0.0% for the classifier.</p>
+<h3>Detection counts</h3><div class="scroll" tabindex="0"><table aria-label="Detection counts"><thead><tr><th scope="col">Current sample</th><th scope="col">Evidently</th><th scope="col">MMD</th><th scope="col">Classifier</th></tr></thead><tbody>
+<tr><th scope="row">Clean AG News</th><td>0/50</td><td>1/50</td><td>0/50</td></tr>
+<tr><th scope="row">Mapped HuffPost</th><td>10/10</td><td>10/10</td><td>10/10</td></tr>
+<tr><th scope="row">70% Sports</th><td>0/10</td><td>10/10</td><td>10/10</td></tr>
+<tr><th scope="row">First sentence</th><td>10/10</td><td>8/10</td><td>5/10</td></tr>
+<tr><th scope="row">5% typos</th><td>0/10</td><td>10/10</td><td>10/10</td></tr>
+<tr><th scope="row">Word shuffle</th><td>0/10</td><td>10/10</td><td>10/10</td></tr>
+<tr><th scope="row">5% HuffPost</th><td>0/10</td><td>2/10</td><td>0/10</td></tr>
+<tr><th scope="row">10% HuffPost</th><td>3/10</td><td>7/10</td><td>1/10</td></tr>
+<tr><th scope="row">25% HuffPost</th><td>10/10</td><td>10/10</td><td>10/10</td></tr>
+<tr><th scope="row">50% HuffPost</th><td>10/10</td><td>10/10</td><td>10/10</td></tr>
+</tbody></table></div>
+<p class="rl-limit"><b>Interpretation and limits</b>Repeated draws share a fixed training reference and may overlap. An alert can reflect topic, style or vocabulary changes. A missed alert does not establish that the distributions are identical. With 10 draws per shift, one alert changes the observed rate by 10 percentage points.</p></section>
+<section class="reliability" id="label-audit"><div class="rl-tag">Full profile</div><h2>Label-quality audit</h2><p>TF-IDF and MiniLM + logistic regression flagged 2,094 of 107,828 training articles using out-of-fold predictions from 5 stratified folds. Business and Sci/Tech accounted for 800 flags across both directions. The overall model-based noise estimate was 2.53%.</p>
+<h3>Recorded labels by suggested class</h3><div class="scroll" tabindex="0"><table aria-label="Recorded labels by suggested class"><thead><tr><th scope="col">Recorded label</th><th scope="col">World</th><th scope="col">Sports</th><th scope="col">Business</th><th scope="col">Sci/Tech</th><th scope="col">Flags</th><th scope="col">Est. noise</th></tr></thead><tbody>
+<tr><th scope="row">World</th><td>—</td><td>393</td><td>344</td><td>198</td><td>935</td><td>3.85%</td></tr>
+<tr><th scope="row">Sports</th><td>23</td><td>—</td><td>6</td><td>7</td><td>36</td><td>0.12%</td></tr>
+<tr><th scope="row">Business</th><td>142</td><td>33</td><td>—</td><td>588</td><td>763</td><td>3.97%</td></tr>
+<tr><th scope="row">Sci/Tech</th><td>129</td><td>19</td><td>212</td><td>—</td><td>360</td><td>2.16%</td></tr>
+</tbody></table></div>
+<h3>TF-IDF removal diagnostic</h3><div class="scroll" tabindex="0"><table aria-label="TF-IDF removal diagnostic"><thead><tr><th scope="col">CPU fit</th><th scope="col">Training rows</th><th scope="col">Validation macro-F1</th><th scope="col">Test macro-F1</th><th scope="col">Business ↔ Sci/Tech test errors</th></tr></thead><tbody>
+<tr><th scope="row">All training rows</th><td>107,828</td><td>0.921806</td><td>0.922096</td><td>257</td></tr>
+<tr><th scope="row">Excluding flags in memory</th><td>105,734</td><td>0.921878</td><td>0.924018</td><td>243</td></tr>
+</tbody></table></div>
+<p class="rl-limit"><b>Interpretation and limits</b>The confident joint gives a model-based noise estimate. Both classifiers can share mistakes or disagree with a reasonable label for a mixed-topic article. The removal diagnostic does not establish label errors. It selected no model and changed no stored labels.</p></section>
+<!-- NewsBench reliability end -->
+
+<section><h2>Paired test comparison</h2><p>The paired bootstrap uses 2,000 resamples and fixed seed 1729. Each draw samples test rows with replacement and uses those same indices for every model, seed and the baseline. The 2.5th and 97.5th percentiles of the mean differences give pointwise 95% confidence intervals. These intervals measure test sampling uncertainty conditional on the fitted runs.</p>
     <details><summary>Verify the fixed dataset</summary>
     <p>Source manifest SHA-256<br><code>e4e16fb82b58202d83ae9d53733d5e8550ed2b44a091293ec804abdf59eb0c38</code></p><p>Test file SHA-256<br><code>9ed39077e1d60d290dd5eb0d9e96cb7645ca732a219ff6d6625ccaadbeb6565e</code></p><p>Evaluated test rows SHA-256<br><code>4d41b5df1cba7239db44d84c945da9b2a4d930e2379b423c6e14382cb44ae6d0</code></p>
     </details></section></main></body></html>

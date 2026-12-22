@@ -16,7 +16,8 @@ if __package__ in (None, ""):
     # Keep the documented "python scripts/report.py full" invocation working.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts import pareto, robustness_report
+from scripts import pareto, reliability_report, robustness_report
+from src.evaluation import reliability
 from src.evaluation import robustness_report as robustness
 from src.evaluation.pareto import Row, card_section, complete, profile_of, timing_metadata
 from src.evaluation.pareto import read_rows as rows
@@ -442,8 +443,6 @@ def write_multiseed(
     <details><summary>Verify the fixed dataset</summary>
     {"".join(f"<p>{key}<br><code>{value}</code></p>" for key, value in hashes.items())}
     </details></section></main></body></html>"""
-    (root / "report.html").write_text(html, encoding="utf-8")
-
     lines = [
         f"# {title}",
         "",
@@ -474,7 +473,16 @@ def write_multiseed(
         *(f"- {key} `{value}`" for key, value in hashes.items()),
         "",
     ]
-    (root / "MODEL_CARD.md").write_text("\n".join(lines), encoding="utf-8")
+    markdown = "\n".join(lines)
+    if manifest.get("kind") == "combined-fitted-model-comparison" and profile == "full":
+        # combine_expanded renders in a temporary child of the expanded run.
+        source_dir = root
+        parent = root.parent / "manifest.json"
+        if parent.is_file() and read_json(parent) == manifest:
+            source_dir = root.parent
+        html, markdown = reliability_report.attach(html, markdown, reliability.load(source_dir))
+    (root / "report.html").write_text(html, encoding="utf-8")
+    (root / "MODEL_CARD.md").write_text(markdown, encoding="utf-8")
 
 
 def write_robustness(
@@ -515,11 +523,31 @@ def main() -> None:
     parser.add_argument("profile", choices=["full", "smoke"], nargs="?", default="full")
     parser.add_argument("--run-dir", type=Path, help="Existing output folder to render")
     parser.add_argument(
+        "--reliability-only",
+        action="store_true",
+        help="Refresh just the latest expanded full report and card reliability sections",
+    )
+    parser.add_argument(
+        "--publish",
+        action="store_true",
+        help="Also update reports/full if its eight-model comparison matches",
+    )
+    parser.add_argument(
         "--leakage-dir", type=Path, help="Step 2 folder for a legacy robustness JSON"
     )
     args = parser.parse_args()
-    root = args.run_dir or ROOT / "runs" / args.profile
     logging.basicConfig(level=logging.INFO)
+    if args.reliability_only:
+        from scripts.expanded import choose_root
+
+        root = choose_root(False, resume=True)
+        if args.profile != "full" or (args.run_dir and args.run_dir.resolve() != root.resolve()):
+            parser.error("--reliability-only requires the latest full expanded run")
+        reliability_report.refresh(root, ROOT / "reports/full" if args.publish else None)
+        return
+    if args.publish:
+        parser.error("--publish requires --reliability-only")
+    root = args.run_dir or ROOT / "runs" / args.profile
     direct = (root / "robustness.json").is_file()
     suite = (root / "per_seed.csv").is_file() and (root / "manifest.json").is_file()
     discover = (args.profile == "full" and args.run_dir is None) or (

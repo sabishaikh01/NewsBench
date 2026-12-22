@@ -93,6 +93,128 @@ single runs use seed 42. The LLM baselines `llm_zero` and `llm_few` were not run
 - The time comparison covers HuffPost only. The later balanced sample has
   just 564 articles versus 6,448 earlier, so the comparison is inconclusive.
 
+<!-- NewsBench reliability begin -->
+
+## Conformal prediction
+
+Full profile · The coverage target is 90%. Each cell shows measured coverage / review rate. Review includes empty sets and sets larger than 1. Neural results are means across training seeds. TF-IDF and MiniLM + LR each ran once. LAC coverage falls to about 60–79% on HuffPost. Deterministic APS coverage is about 88–96% on HuffPost. The split check repeatedly fits the cutoff on half the validation rows and measures coverage on the other half and the unchanged test set.
+
+### LAC · coverage / review
+
+| Model | AG News | HuffPost | First sentence | 16 tokens | 5% typos |
+|---|---:|---:|---:|---:|---:|
+| TF-IDF | 89.6% / 4.8% | 59.9% / 24.8% | 87.1% / 6.9% | 83.6% / 9.2% | 87.4% / 6.1% |
+| Text CNN | 89.6% / 3.2% | 61.0% / 17.1% | 87.4% / 4.3% | 79.4% / 7.8% | 83.4% / 8.0% |
+| BERT | 90.0% / 3.0% | 69.9% / 9.5% | 88.0% / 3.7% | 81.1% / 6.1% | 87.1% / 4.6% |
+| LoRA BERT | 89.9% / 4.1% | 69.2% / 12.7% | 87.3% / 5.2% | 77.5% / 9.7% | 87.6% / 5.0% |
+| Student | 89.5% / 2.1% | 64.0% / 8.7% | 88.0% / 2.4% | 82.4% / 3.3% | 85.3% / 4.6% |
+| DistilBERT | 90.0% / 6.0% | 69.1% / 19.6% | 87.8% / 7.1% | 80.1% / 11.2% | 87.9% / 7.0% |
+| DeBERTa | 90.2% / 5.2% | 66.6% / 18.1% | 87.4% / 6.9% | 78.8% / 11.3% | 88.3% / 6.0% |
+| MiniLM + LR | 89.6% / 2.5% | 78.8% / 4.7% | 88.4% / 2.5% | 83.4% / 3.3% | 88.1% / 2.7% |
+
+### Deterministic APS · coverage / review
+
+| Model | AG News | HuffPost | First sentence | 16 tokens | 5% typos |
+|---|---:|---:|---:|---:|---:|
+| TF-IDF | 89.7% / 85.2% | 95.9% / 98.3% | 90.6% / 86.9% | 95.0% / 93.3% | 92.8% / 89.2% |
+| Text CNN | 89.8% / 84.1% | 93.0% / 97.3% | 89.6% / 84.7% | 92.2% / 90.1% | 97.6% / 95.3% |
+| BERT | 89.5% / 34.0% | 88.3% / 59.8% | 89.3% / 36.2% | 90.4% / 49.5% | 91.7% / 38.1% |
+| LoRA BERT | 89.4% / 70.1% | 94.1% / 90.3% | 90.2% / 72.4% | 95.0% / 88.9% | 91.0% / 73.0% |
+| Student | 89.7% / 80.3% | 92.5% / 95.0% | 89.1% / 80.3% | 87.3% / 79.7% | 98.0% / 95.0% |
+| DistilBERT | 89.8% / 70.9% | 96.4% / 91.7% | 90.4% / 71.7% | 94.1% / 81.4% | 88.7% / 75.0% |
+| DeBERTa | 89.7% / 64.0% | 96.4% / 90.3% | 90.4% / 66.5% | 95.0% / 84.4% | 88.1% / 68.3% |
+| MiniLM + LR | 90.4% / 74.8% | 91.3% / 85.3% | 91.4% / 76.2% | 91.4% / 80.3% | 88.5% / 76.9% |
+
+### 20-split validation check · mean coverage ± SD across splits
+
+| Model | LAC held out | LAC test | APS held out | APS test |
+|---|---:|---:|---:|---:|
+| TF-IDF | 90.24% ± 0.60% | 89.72% ± 0.33% | 90.03% ± 0.45% | 89.64% ± 0.23% |
+| Text CNN | 90.03% ± 0.42% | 89.59% ± 0.21% | 89.98% ± 0.44% | 89.72% ± 0.20% |
+| BERT | 90.07% ± 0.61% | 90.04% ± 0.28% | 90.06% ± 0.58% | 89.51% ± 0.31% |
+| LoRA BERT | 90.11% ± 0.57% | 89.96% ± 0.29% | 89.89% ± 0.48% | 89.35% ± 0.26% |
+| Student | 90.01% ± 0.51% | 89.49% ± 0.25% | 90.10% ± 0.48% | 89.80% ± 0.22% |
+| DistilBERT | 90.10% ± 0.62% | 89.97% ± 0.26% | 89.81% ± 0.49% | 89.69% ± 0.22% |
+| DeBERTa | 90.08% ± 0.60% | 90.25% ± 0.31% | 90.02% ± 0.59% | 89.78% ± 0.32% |
+| MiniLM + LR | 90.09% ± 0.61% | 89.67% ± 0.28% | 90.10% ± 0.65% | 90.46% ± 0.35% |
+
+**Interpretation and limits** Validation also informed model selection and temperature scaling. Measured coverage on these samples does not establish coverage on future sources. The split check holds out articles only from fitting the conformal cutoff.
+
+## OOD scoring
+
+Full profile · The flag targets 5% false positives on AG News validation. AUROC compares clean test articles with each shifted view. Neural results are means across training seeds. The two linear models ran once. HuffPost AUROC spans 0.61–0.79 across the measured scores.
+
+### Maximum probability · 1 − max(p)
+
+| Model | HuffPost AUROC | Shuffle AUROC | Clean error recall | HuffPost error recall | Shuffle error recall |
+|---|---:|---:|---:|---:|---:|
+| TF-IDF | 0.7884 | 0.5017 | 29.9% | 50.3% | 27.9% |
+| Text CNN | 0.7582 | 0.5547 | 29.2% | 42.7% | 29.9% |
+| BERT | 0.6797 | 0.4991 | 27.6% | 30.5% | 25.2% |
+| LoRA BERT | 0.7090 | 0.5124 | 31.6% | 34.1% | 27.9% |
+| Student | 0.7373 | 0.5002 | 24.6% | 35.0% | 24.7% |
+| DistilBERT | 0.7264 | 0.5027 | 35.7% | 42.1% | 32.7% |
+| DeBERTa | 0.7297 | 0.4762 | 34.0% | 37.5% | 31.0% |
+| MiniLM + LR | 0.6145 | 0.4784 | 22.3% | 27.1% | 21.5% |
+
+### Energy · neural models
+
+| Model | HuffPost AUROC | Shuffle AUROC | Clean error recall | HuffPost error recall | Shuffle error recall |
+|---|---:|---:|---:|---:|---:|
+| Text CNN | 0.7921 | 0.5673 | 21.0% | 51.2% | 24.3% |
+| BERT | 0.7056 | 0.4985 | 25.0% | 42.2% | 23.0% |
+| LoRA BERT | 0.7529 | 0.5250 | 22.0% | 46.2% | 23.9% |
+| Student | 0.7674 | 0.5000 | 18.3% | 41.9% | 18.2% |
+| DistilBERT | 0.7753 | 0.5155 | 23.4% | 50.5% | 27.0% |
+| DeBERTa | 0.7887 | 0.4764 | 23.6% | 58.3% | 26.2% |
+
+**Interpretation and limits** Confidence-based scores do not separate HuffPost well in these runs. Detecting 95% of HuffPost articles would also flag about 69–91% of clean AG News articles. HuffPost still contains news. Shuffling words changes their order while preserving the vocabulary. These comparisons cannot establish detection performance on an unrelated domain. Error recall measures the share of classification errors flagged.
+
+## Semantic drift detection
+
+Full profile · Alerts per draw on 2,000 articles per side. Evidently requires three of five descriptor tests to alert. The embedding checks use RBF MMD and cross-validated logistic regression with 500 permutations and a 5.0% significance level. Clean false-positive rates were 0.0% for Evidently, 2.0% for MMD, 0.0% for the classifier.
+
+### Detection counts
+
+| Current sample | Evidently | MMD | Classifier |
+|---|---:|---:|---:|
+| Clean AG News | 0/50 | 1/50 | 0/50 |
+| Mapped HuffPost | 10/10 | 10/10 | 10/10 |
+| 70% Sports | 0/10 | 10/10 | 10/10 |
+| First sentence | 10/10 | 8/10 | 5/10 |
+| 5% typos | 0/10 | 10/10 | 10/10 |
+| Word shuffle | 0/10 | 10/10 | 10/10 |
+| 5% HuffPost | 0/10 | 2/10 | 0/10 |
+| 10% HuffPost | 3/10 | 7/10 | 1/10 |
+| 25% HuffPost | 10/10 | 10/10 | 10/10 |
+| 50% HuffPost | 10/10 | 10/10 | 10/10 |
+
+**Interpretation and limits** Repeated draws share a fixed training reference and may overlap. An alert can reflect topic, style or vocabulary changes. A missed alert does not establish that the distributions are identical. With 10 draws per shift, one alert changes the observed rate by 10 percentage points.
+
+## Label-quality audit
+
+Full profile · TF-IDF and MiniLM + logistic regression flagged 2,094 of 107,828 training articles using out-of-fold predictions from 5 stratified folds. Business and Sci/Tech accounted for 800 flags across both directions. The overall model-based noise estimate was 2.53%.
+
+### Recorded labels by suggested class
+
+| Recorded label | World | Sports | Business | Sci/Tech | Flags | Est. noise |
+|---|---:|---:|---:|---:|---:|---:|
+| World | — | 393 | 344 | 198 | 935 | 3.85% |
+| Sports | 23 | — | 6 | 7 | 36 | 0.12% |
+| Business | 142 | 33 | — | 588 | 763 | 3.97% |
+| Sci/Tech | 129 | 19 | 212 | — | 360 | 2.16% |
+
+### TF-IDF removal diagnostic
+
+| CPU fit | Training rows | Validation macro-F1 | Test macro-F1 | Business ↔ Sci/Tech test errors |
+|---|---:|---:|---:|---:|
+| All training rows | 107,828 | 0.921806 | 0.922096 | 257 |
+| Excluding flags in memory | 105,734 | 0.921878 | 0.924018 | 243 |
+
+**Interpretation and limits** The confident joint gives a model-based noise estimate. Both classifiers can share mistakes or disagree with a reasonable label for a mixed-topic article. The removal diagnostic does not establish label errors. It selected no model and changed no stored labels.
+
+<!-- NewsBench reliability end -->
+
 ## Original five-model benchmark (seed 42)
 
 The model descriptions, diagnostics, Pareto table and linked files below
