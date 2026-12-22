@@ -30,6 +30,7 @@ def parser() -> argparse.ArgumentParser:
             "explain",
             "tune",
             "export",
+            "reliability-sidecar",
             "monitor",
             "serve",
             "pipeline",
@@ -55,7 +56,8 @@ def verify(bundle: Path) -> None:
     from src.inference.api import create_app
 
     article = "The team won the championship after a thrilling final."
-    with TestClient(create_app(bundle)) as client:
+    app = create_app(bundle)
+    with TestClient(app) as client:
         health = client.get("/health")
         health.raise_for_status()
         one = client.post("/predict", json={"text": article})
@@ -65,14 +67,23 @@ def verify(bundle: Path) -> None:
         )
         batch.raise_for_status()
         pred = one.json()
+        predictions = batch.json()["predictions"]
+        thresholds = app.state.predictor.thresholds
+        for item in [pred, *predictions]:
+            expected = (
+                thresholds.signals(item["probabilities"]).model_dump() if thresholds else None
+            )
+            if "reliability" not in item or item["reliability"] != expected:
+                raise RuntimeError("API reliability contract check failed")
         if (
             pred["version"] != health.json()["version"]
             or abs(sum(pred["probabilities"].values()) - 1) > 1e-5
-            or len(batch.json()["predictions"]) != 2
+            or len(predictions) != 2
             or client.post("/predict", json={"text": " "}).status_code != 422
         ):
             raise RuntimeError("API contract check failed")
         LOG.info("API health, single, batch and rejection checks passed for %s", pred["version"])
+        LOG.info("API reliability contract passed (sidecar active=%s)", thresholds is not None)
 
 
 def train(cfg: DictConfig, args: argparse.Namespace, smoke: bool) -> None:
@@ -187,6 +198,13 @@ def main() -> None:
     command = args.command
     root = Path(cfg.output)
     bundle = Path(os.environ.get("BUNDLE_DIR", str(root / "bundle")))
+    if command == "reliability-sidecar":
+        from src.evaluation.reliability_sidecar import generate
+
+        if args.model not in ("all", "baseline") or args.resume:
+            raise ValueError("reliability-sidecar only supports the saved TF-IDF baseline")
+        generate(bundle, model_dir(cfg, "baseline"), Path(cfg.data.root) / "processed")
+        return
     if command == "serve":
         import uvicorn
 

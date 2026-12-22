@@ -1225,6 +1225,78 @@ Run `docker compose up --build --wait` from this directory with a complete bundl
 
 The [drift report](reports/full/drift.json) compares up to 10,000 training examples with incoming articles using five numeric descriptors and Bonferroni-adjusted KS thresholds. It found zero drifted descriptors in the official test comparison. This check cannot detect every semantic shift. Review recent labeled examples, per-class metrics and calibration before deploying to a new domain. These labels describe topics and do not verify claims.
 
+### API reliability
+
+`POST /predict` and each item in `POST /batch`'s `predictions` array include
+an optional `reliability` object. The top label, confidence, probabilities,
+version, request limits and status codes are unchanged.
+
+For example, the default TF-IDF bundle returned this response to
+`{"text":"The team won the championship after a thrilling final."}`.
+
+```json
+{
+  "label": "Sports",
+  "confidence": 0.997086403149277,
+  "probabilities": {
+    "World": 0.0023598678759450815,
+    "Sports": 0.997086403149277,
+    "Business": 0.0003442827233263498,
+    "Sci/Tech": 0.0002094462514516681
+  },
+  "version": "f22b44f27e2f365049b4",
+  "reliability": {
+    "prediction_set": ["Sports"],
+    "set_size": 1,
+    "needs_review": false,
+    "ood_score": 0.997086403149277,
+    "ood_flag": false
+  }
+}
+```
+
+| Field | How to read it |
+|---|---|
+| `prediction_set` | Labels in manifest order with LAC score `1 - p` at or below the validation quantile (α = 0.1). The set can be empty. |
+| `set_size` | Number of labels in the set. |
+| `needs_review` | True for an empty set or more than one label. |
+| `ood_score` | Maximum calibrated probability (MSP), equal to `confidence`. Lower values are more unusual. The offline OOD report uses the complementary score `1 - MSP`. |
+| `ood_flag` | True only when MSP is strictly below the validation cutoff. Ties stay unflagged. |
+
+**Limitations.** Coverage is measured, with no guarantee for new articles.
+Validation also informed temperature scaling and model selection. The TF-IDF
+set contained the true label for 89.57% of AG News test articles (about 90%)
+and only 59.87% of mapped HuffPost articles (about 60%). MSP did not
+separate the shifted news source well (AUROC 0.7884, about 0.79). The flag
+can miss shifted articles. Use `needs_review` for triage only. It provides
+no safety guarantee and does not verify factual accuracy.
+
+To regenerate the sidecar offline from the saved baseline artifacts, run
+these commands from the repository root before starting or restarting the API.
+
+```sh
+python -m src.cli reliability-sidecar
+python -m src.cli verify
+```
+
+The generator reads only the validation arrays in
+`runs/full/models/baseline/predictions.npz`, verifies their labels against
+`data/processed/val.parquet` and reconstructs probabilities with the saved
+validation temperature. No model inference, training or refitting is needed.
+With 11,981 validation rows the LAC quantile at rank
+`ceil((n + 1) * 0.9)` is 0.423106. The lower MSP cutoff is 0.592661,
+targeting a 5% validation false-positive rate. The API uses full precision.
+
+`runs/full/bundle/reliability.json` records both methods, cutoffs, the
+validation file SHA-256 and the probability array SHA-256 (row-major,
+little-endian float64). It also binds them to the canonical bundle manifest.
+At startup the service checks `reliability.json.sha256` and that binding
+without writing to the read-only mount. A missing or invalid sidecar or
+checksum produces a startup warning and `"reliability": null` for each
+article. Nonlinear bundles also return null. The original graph and tokenizer
+checks remain mandatory. Deploy the two sidecar files with their matching
+bundle. Regeneration requires the local validation and model artifacts.
+
 ### Semantic drift monitoring
 
 `monitor --semantic` runs the existing Evidently check and two tests on the

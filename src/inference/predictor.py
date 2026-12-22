@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from tokenizers import Tokenizer
 
 from src.data.text import clean_text
+from src.inference.reliability import Reliability, load_sidecar
 from src.inference.sparse import SparseEncoder
 
 LABELS = ["World", "Sports", "Business", "Sci/Tech"]
@@ -36,6 +37,16 @@ class Manifest(BaseModel):
     sha256: dict[str, str]
     graph: Literal["model.int8.onnx", "model.fp32.onnx", "model.linear.onnx"] = "model.int8.onnx"
 
+    def verify_files(self, bundle: Path) -> None:
+        """Check the required files before serving or generating optional metadata."""
+        if self.labels != LABELS:
+            raise ValueError("Unexpected class order in bundle")
+        for name in (self.graph, "tokenizer.json"):
+            with (bundle / name).open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            if self.sha256.get(name) != digest:
+                raise ValueError(f"Bundle checksum mismatch for {name}")
+
 
 class Prediction(BaseModel):
     """One prediction with calibrated probabilities in manifest order."""
@@ -44,20 +55,19 @@ class Prediction(BaseModel):
     confidence: float = Field(ge=0, le=1)
     probabilities: dict[str, float]
     version: str
+    reliability: Reliability | None = None
 
 
 class Predictor:
     """Create once per worker. Encoding and ORT execution are read-only after startup."""
 
     def __init__(self, bundle: Path) -> None:
-        self.manifest = Manifest.model_validate_json((bundle / "manifest.json").read_bytes())
-        if self.manifest.labels != LABELS:
-            raise ValueError("Unexpected class order in bundle")
-        for name in (self.manifest.graph, "tokenizer.json"):
-            with (bundle / name).open("rb") as stream:
-                digest = hashlib.file_digest(stream, "sha256").hexdigest()
-            if self.manifest.sha256.get(name) != digest:
-                raise ValueError(f"Bundle checksum mismatch for {name}")
+        raw = (bundle / "manifest.json").read_bytes()
+        self.manifest = Manifest.model_validate_json(raw)
+        self.manifest.verify_files(bundle)
+        self.thresholds = (
+            load_sidecar(bundle, raw) if self.manifest.graph == "model.linear.onnx" else None
+        )
 
         self.sparse: SparseEncoder | None = None
         expected = {"input_ids": "tensor(int64)", "attention_mask": "tensor(int64)"}
@@ -111,12 +121,16 @@ class Predictor:
         logits -= logits.max(axis=1, keepdims=True)
         weights = np.exp(logits / self.manifest.temperature)
         probabilities = weights / weights.sum(axis=1, keepdims=True)
-        return [
-            Prediction(
-                label=LABELS[int(row.argmax())],
-                confidence=float(row.max()),
-                probabilities=dict(zip(LABELS, row.tolist(), strict=True)),
-                version=self.manifest.version,
+        predictions = []
+        for row in probabilities:
+            calibrated = dict(zip(LABELS, row.tolist(), strict=True))
+            predictions.append(
+                Prediction(
+                    label=LABELS[int(row.argmax())],
+                    confidence=float(row.max()),
+                    probabilities=calibrated,
+                    version=self.manifest.version,
+                    reliability=self.thresholds.signals(calibrated) if self.thresholds else None,
+                )
             )
-            for row in probabilities
-        ]
+        return predictions

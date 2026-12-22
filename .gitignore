@@ -6,6 +6,15 @@ __pycache__/
 .ruff_cache/
 .ipynb_checkpoints/
 runs/
+# Only the two optional serving artifacts may join the tracked default bundle.
+!/runs/
+/runs/*
+!/runs/full/
+/runs/full/*
+!/runs/full/bundle/
+/runs/full/bundle/*
+!/runs/full/bundle/reliability.json
+!/runs/full/bundle/reliability.json.sha256
 mlruns/
 *.db
 .cache/

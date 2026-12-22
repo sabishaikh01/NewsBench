@@ -12,7 +12,7 @@ WORKDIR /app
 COPY --from=build /app/.venv .venv/
 COPY src/__init__.py src/
 COPY src/data/__init__.py src/data/text.py src/data/
-COPY src/inference/__init__.py src/inference/api.py src/inference/predictor.py src/inference/sparse.py src/inference/
+COPY src/inference/__init__.py src/inference/api.py src/inference/predictor.py src/inference/sparse.py src/inference/reliability.py src/inference/
 COPY src/inference/web/ src/inference/web/
 COPY reports/full/report.html reports/full/
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
