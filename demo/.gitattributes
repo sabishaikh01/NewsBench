@@ -1,0 +1,2 @@
+# Preserve all bundle bytes, including the checksummed Windows TF-IDF vocabulary.
+bundle/* -text
