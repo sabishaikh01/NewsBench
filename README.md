@@ -3,11 +3,11 @@
 [**Try the live demo on Hugging Face**](https://huggingface.co/spaces/Sabiullhassan/newsbench-demo)
 
 NewsBench classifies English articles as **World, Sports, Business or Sci/Tech** and serves a calibrated ONNX classifier through FastAPI.
-**Eight models have full-run results** on [AG News](https://huggingface.co/datasets/fancyzhx/ag_news).
+The published [AG News](https://huggingface.co/datasets/fancyzhx/ag_news) benchmark covers **eight fitted models**.
 They are TF-IDF with logistic regression, Text CNN, fine-tuned BERT, LoRA BERT,
 the distilled student, DistilBERT and DeBERTa-v3-small with LoRA, and MiniLM
-with logistic regression (`embed_lr`). The zero-shot and few-shot Qwen baselines
-(`llm_zero`, `llm_few`) are implemented but have not run on the full profile.
+with logistic regression (`embed_lr`). A separate [LLM evaluation](#standalone-llm-baselines)
+tested Qwen with zero and four examples per prompt on the same validation and test sets.
 
 ![NewsBench showing the topic prediction and confidence for a sample technology headline](docs/classifier.png)
 
@@ -1053,8 +1053,9 @@ represents total parameters including frozen weights. A ring marks a model
 when no other point improves a measure without worsening another. The table
 under the chart gives exact counts and the same comparison in text.
 
-The linked report covers the [expanded benchmark](#3-seed-results). Eight
-models have measurements and only the two LLM variants are marked `not run`.
+The linked report covers the eight fitted models in the [expanded benchmark](#3-seed-results).
+Its `not run` entries for Qwen apply only to that benchmark. The
+[standalone LLM results](#standalone-llm-baselines) are separate from the chart.
 The six neural models have vertical bars of ±1 sample standard deviation
 across training seeds. TF-IDF and `embed_lr` are marked `single-run`.
 Paired bootstrap intervals describe test-set sampling separately.
@@ -1090,8 +1091,7 @@ validation scores only.
 
 The six neural models report mean ± sample standard deviation across training
 seeds **42, 43 and 44**. TF-IDF and `embed_lr` ran once at seed 42. All runs
-used the same 7,600 AG News test articles. The two Qwen baselines,
-`llm_zero` and `llm_few`, are implemented but have not run on the full profile.
+used the same 7,600 AG News test articles.
 
 | Model | Test macro-F1 | Δ vs TF-IDF | 95% CI for Δ | Parameters | CPU ms/article |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -1143,6 +1143,28 @@ The baseline averaged 0.9206 macro-F1 across five stratified training folds. Its
 
 </details>
 
+### Standalone LLM baselines
+
+Qwen2.5-0.5B-Instruct ran locally once per prompt variant on the 11,981 AG News
+validation articles and 7,600 test articles, without training or fine-tuning.
+Greedy decoding allowed up to 8 new tokens per answer. Each article was limited
+to 512 characters. The four-shot prompt used one training example per class.
+
+| Variant | Test macro-F1 | Test accuracy | Unparseable test replies |
+| --- | ---: | ---: | ---: |
+| Zero-shot (`llm_zero`) | 0.3644 | 45.4% | 33 of 7,600 |
+| Four-shot (`llm_few`) | 0.1275 | 26.4% | 11 of 7,600 |
+
+The four-shot prompt produced fewer unparseable replies but lower accuracy.
+It labeled **7,477 of 7,600 articles (98.4%)** as Business and never predicted
+Sci/Tech. The zero-shot prompt produced World or Business for 94.6% of articles.
+Its 33 unparseable replies came from 2 World and 31 Sci/Tech articles.
+All unparseable replies counted as errors.
+
+These results describe one small model, one prompt design and one selection
+of examples. The run files remain local under `runs/llm/` and are excluded
+from the published report and the robustness suite.
+
 ## Robustness
 
 The eight fitted models scored the AG News test articles and 18,677 mapped
@@ -1151,7 +1173,8 @@ reproduced their stored clean macro-F1 exactly.** The six neural models and
 `embed_lr` ran on CUDA. TF-IDF ran on CPU.
 
 Values are macro-F1. The three-seed means use seeds 42, 43 and 44. The two
-single runs use seed 42. The LLM baselines `llm_zero` and `llm_few` were not run.
+single runs use seed 42. The [Qwen baselines](#standalone-llm-baselines) were
+evaluated only on the original AG News validation and test sets.
 
 | Model | Clean | First sentence | 16 tokens | 5% typos | HuffPost |
 | --- | ---: | ---: | ---: | ---: | ---: |
