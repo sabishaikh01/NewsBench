@@ -1,5 +1,7 @@
 # NewsBench
 
+[**Try the live demo on Hugging Face**](https://huggingface.co/spaces/Sabiullhassan/newsbench-demo)
+
 NewsBench classifies English articles as **World, Sports, Business or Sci/Tech** and serves a calibrated ONNX classifier through FastAPI.
 **Eight models have full-run results** on [AG News](https://huggingface.co/datasets/fancyzhx/ag_news).
 They are TF-IDF with logistic regression, Text CNN, fine-tuned BERT, LoRA BERT,
